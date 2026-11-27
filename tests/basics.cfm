@@ -134,6 +134,8 @@ check( "vendor references and explicit formats are accepted", function() {
 	var o = AI( "ollama/qwen3:4b" );
 	eq( o.info().vendor, "ollama", "vendor" );
 	eq( o.info().defaultModel, "qwen3:4b", "defaultModel" );
+	eq( AI( "deepseek/chat", { apiKey = "k" } ).info().defaultModel, "chat", "a model id that looks like an alias" );
+	eq( AI( "zai/anthropic", { apiKey = "k" } ).info().format, "anthropic", "vendor/format" );
 	var g = AI( "my-gateway", { format = "anthropic", baseUrl = BASE, apiKey = "k" } );
 	eq( g.info().format, "anthropic", "custom gateway format" );
 } );

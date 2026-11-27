@@ -166,9 +166,13 @@ impl CfmlAi {
             spec.label_only = true;
         } else if let Some((vendor, rest)) = first.split_once('/') {
             spec.vendor = vendor.to_string();
-            match Format::parse(rest) {
-                // `vendor/format` names the grammar, not a model.
-                Ok(f) if !rest.contains(':') => spec.format = Some(f),
+            // `vendor/format` names the grammar, not a model — but only the
+            // three exact names, so a model id that happens to be an alias
+            // (`deepseek/chat`) is still read as a model.
+            match rest.to_ascii_lowercase().as_str() {
+                "openai" | "anthropic" | "gemini" => {
+                    spec.format = Some(Format::parse(rest).map_err(|e| e.to_cfml())?)
+                }
                 _ => default_model = default_model.or(Some(rest.to_string())),
             }
         } else {
