@@ -35,5 +35,26 @@ for t in tests/*.cfm; do
   echo "=== $t"
   rustcfml "$t" || status=1
 done
+
+# A closure kept by .tool() in one request, run by later requests. Needs the
+# web server, so it is served here on a Unix socket: nothing listens on the
+# network, and only the PID started here is stopped.
+echo "=== tests/server (a kept closure across requests)"
+sock="$PWD/tests/.serve.sock"
+rm -f "$sock"
+rustcfml --serve tests/server --socket "$sock" >/dev/null 2>&1 &
+serve=$!
+trap 'kill "$server" "$serve" 2>/dev/null || true; rm -f "$portfile" "$sock"' EXIT
+for _ in $(seq 1 100); do
+  [ -S "$sock" ] && break
+  sleep 0.05
+done
+for city in Paris Rome; do
+  out=$(curl -s -m 20 --unix-socket "$sock" -A "Mozilla/5.0" "http://localhost/index.cfm?city=$city")
+  case "$out" in
+    PASS*) echo "  ok    $city: $out" ;;
+    *)     echo "  FAIL  $city: $out"; status=1 ;;
+  esac
+done
 [ $status -eq 0 ] && echo "ALL TESTS PASSED" || echo "SOME TESTS FAILED"
 exit $status
