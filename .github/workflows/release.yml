@@ -1,0 +1,214 @@
+name: Release Extension
+
+on:
+  push:
+    tags: ["v*"]
+  # Buildable on demand, so the artifacts can be produced and smoke-tested
+  # without cutting a tag first.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # The engine checkout this builds against.
+  #
+  # PINNED, not `main`. `rustcfml-module` is a PATH dependency (the wrapper is
+  # not on crates.io yet), so the engine tree IS a build input: an unpinned
+  # `main` would mean a tag of this repo produces different bytes depending on
+  # the day. It also documents the floor honestly — this is the oldest engine
+  # the produced .rcx is known to load into, and the first with extension
+  # tier 3, which tools need. Bump it deliberately.
+  RUSTCFML_REF: v0.752.0
+
+jobs:
+  # One job per platform, each producing a SINGLE-PLATFORM .rcx.
+  #
+  # `ext build` will happily merge a second platform's library into an existing
+  # archive (the "fat extension" shape), and that is right for hand-building a
+  # file you carry between two machines you own. It is the wrong shape to
+  # publish: every download would then carry four libraries so that one can be
+  # used. A fresh checkout has no prior .rcx, so each job packages exactly its
+  # own, and the smoke check below fails if that ever stops being true.
+  build:
+    strategy:
+      # Do not cancel siblings: a Windows-only fault should not destroy the
+      # evidence from three healthy targets.
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-aarch64
+            engine: rustcfml-macos-aarch64
+            exe: ""
+          - os: ubuntu-latest
+            name: linux-x86_64
+            engine: rustcfml-linux-x86_64
+            exe: ""
+          - os: ubuntu-24.04-arm
+            name: linux-aarch64
+            engine: rustcfml-linux-aarch64
+            exe: ""
+          - os: windows-latest
+            name: windows-x86_64
+            engine: rustcfml-windows-x86_64.exe
+            exe: ".exe"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      # Sibling checkouts, because Cargo.toml points at
+      # `../RustCFML/crates/rustcfml-module`.
+      - uses: actions/checkout@v5
+        with:
+          path: rustcfml-rig
+
+      - uses: actions/checkout@v5
+        with:
+          repository: RustCFML/RustCFML
+          ref: ${{ env.RUSTCFML_REF }}
+          path: RustCFML
+
+      # The toolchain rust-toolchain.toml pins, NOT plain `stable` as the other
+      # extensions use. The ABI argument for not pinning still holds (an
+      # extension shares neither layout nor allocator with the host, so any
+      # rustc that builds a cdylib builds a loadable one), but rig-core 0.47
+      # needs Rust 1.97.1 or newer, and `ext build` runs cargo inside the crate,
+      # where rust-toolchain.toml wins over whatever is installed. Installing
+      # that toolchain up front makes the step say which one it is.
+      - name: Read the pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-rig/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      # For tests/fake_provider.py (standard library only), which the smoke
+      # test calls over loopback. Set up explicitly because `python3` on a
+      # Windows runner can be the Microsoft Store stub.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      # The RELEASED engine binary, not one built from the checkout beside it.
+      # `ext build` embeds the host's own target triple and ABI major into the
+      # manifest, so the packaging tool must be the same engine an operator will
+      # install this into — otherwise CI can mint an archive keyed to a triple
+      # no released binary reports.
+      - name: Fetch the released engine
+        shell: bash
+        run: |
+          # NOT `--output rustcfml`: the engine is checked out into a
+          # directory called `RustCFML/`, and macOS and Windows runners have
+          # CASE-INSENSITIVE filesystems, so `rustcfml` collides with it and
+          # `gh` refuses with "rustcfml already exists". Name it something
+          # that cannot collide.
+          gh release download "$RUSTCFML_REF" \
+            --repo RustCFML/RustCFML \
+            --pattern '${{ matrix.engine }}' \
+            --output "engine${{ matrix.exe }}"
+          chmod +x "engine${{ matrix.exe }}"
+          ./engine${{ matrix.exe }} --version
+          # Prints the ABI major and triple this engine speaks; the packaged
+          # manifest must agree, and the log is where you look when it doesn't.
+          ./engine${{ matrix.exe }} ext --help
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # The one C build in this graph is ring, under rustls; aws-lc is kept out
+      # on purpose (see Cargo.toml) and nothing builds OpenSSL, so the
+      # Git-Bash Perl problem that broke the engine's own Windows release does
+      # not apply. Every runner image here ships a C compiler ring accepts:
+      # MSVC on Windows (ring wants clang only for aarch64 Windows, which is
+      # not built), clang on macOS, gcc on both Linux images.
+      - name: Build and package the .rcx
+        shell: bash
+        run: ./engine${{ matrix.exe }} ext build rustcfml-rig
+
+      # Loading it is the only check that means anything. A .rcx can be
+      # perfectly well-formed and still fail to load — a missing system
+      # library, a digest that does not match, an ABI major the host will not
+      # accept — and none of that is visible from packaging alone. The smoke
+      # script is the one CI runs: the archive's contents, then a chat and a
+      # tool-using agent against the fake provider, and one HTTPS request,
+      # because certificate checking is different code on every platform.
+      - name: Install it into a stock engine and run it
+        shell: bash
+        run: |
+          set -e
+          RCX=$(ls rustcfml-rig/*.rcx)
+          ./engine${{ matrix.exe }} ext install "$RCX"
+          ./engine${{ matrix.exe }} ext list
+          bash rustcfml-rig/.github/smoke.sh "./engine${{ matrix.exe }}" "$RCX"
+
+      - name: Name the artifact for its platform
+        shell: bash
+        run: |
+          RCX=$(ls rustcfml-rig/*.rcx)
+          BASE=$(basename "$RCX" .rcx)
+          mkdir -p dist
+          cp "$RCX" "dist/${BASE}-${{ matrix.name }}.rcx"
+          ls -l dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*.rcx
+
+  release:
+    needs: build
+    # A manual run should still build and smoke-test everything; it just must
+    # not try to publish a release for a tag that does not exist.
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      # The file names carry Cargo.toml's version, the release carries the
+      # tag's. A tag pushed without bumping Cargo.toml would publish
+      # rig-0.1.0-*.rcx under v0.2.0, so the two must agree.
+      - name: Collect
+        run: |
+          mkdir -p release
+          find artifacts -name '*.rcx' -exec cp {} release/ \;
+          ls -l release
+          want="rig-${GITHUB_REF_NAME#v}-"
+          for f in release/*.rcx; do
+            case "$(basename "$f")" in
+              "$want"*) ;;
+              *) echo "::error::$f does not match the tag $GITHUB_REF_NAME (expected ${want}<platform>.rcx); bump Cargo.toml"; exit 1 ;;
+            esac
+          done
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          body: |
+            Install the file for **your platform** into a stock RustCFML engine:
+
+            ```sh
+            rustcfml ext install rig-<version>-linux-x86_64.rcx --user
+            rustcfml ext list
+            ```
+
+            …or drop it into your application's `extensions/` directory.
+
+            Each `.rcx` carries the library for one platform only (about
+            6.5 MB). Install the wrong one and the engine says so by name,
+            listing what the archive actually contains — it does not fail
+            silently.
+
+            Built against RustCFML `${{ env.RUSTCFML_REF }}`, which is also the
+            minimum engine version (extension tier 3, so that tools can be
+            CFML closures and component methods).
+          files: release/*

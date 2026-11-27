@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  # Kept in step with release.yml. See the note there on why this is pinned.
+  RUSTCFML_REF: v0.752.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: rustcfml-rig
+
+      # Sibling checkout, because Cargo.toml points at
+      # `../RustCFML/crates/rustcfml-module`.
+      - uses: actions/checkout@v5
+        with:
+          repository: RustCFML/RustCFML
+          ref: ${{ env.RUSTCFML_REF }}
+          path: RustCFML
+
+      # The toolchain rust-toolchain.toml pins, not `stable`: rig-core 0.47
+      # needs Rust 1.97.1 or newer. Read from the file so it is bumped in one
+      # place; cargo would switch to it inside the crate anyway.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-rig/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      # Rig, tokio, reqwest and rustls are a few hundred crates; without a
+      # cache every push pays for all of them.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rustcfml-rig
+
+      - name: Format
+        working-directory: rustcfml-rig
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: rustcfml-rig
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Types, the backend's provider resolution, tool schemas, and the agent
+      # loop against a scripted backend.
+      - name: Test
+        working-directory: rustcfml-rig
+        run: cargo test
+
+      # TLS is rustls on ring, deliberately: rig-core's own `rustls` feature
+      # links aws-lc, a large C build with a second set of notices. A
+      # dependency bump that turns a default feature back on would bring it
+      # back without a word. `--target all` so a Windows-only edge counts too.
+      - name: No aws-lc in the graph
+        working-directory: rustcfml-rig
+        run: |
+          graph=$(cargo tree -e normal --target all --prefix none)
+          if grep -E '^aws-lc-(sys|rs) ' <<<"$graph"; then
+            echo "::error::aws-lc is linked again; see the TLS note in Cargo.toml"
+            exit 1
+          fi
+
+      # THIRD-PARTY.txt is generated and committed. A dependency change that
+      # does not refresh it ships a `.rcx` whose notices are wrong, which is a
+      # licensing problem rather than a tidiness one.
+      - name: Third-party notices are up to date
+        working-directory: rustcfml-rig
+        run: |
+          cargo install cargo-about --locked --features cli --version 0.9.1
+          ./scripts/gen-licenses.sh
+          git diff --exit-code THIRD-PARTY.txt \
+            || { echo "::error::THIRD-PARTY.txt is stale — run ./scripts/gen-licenses.sh and commit"; exit 1; }
+
+      # The RELEASED engine, the one an operator installs this into, on PATH as
+      # `rustcfml` because the test scripts call it by that name. Kept outside
+      # the workspace so it cannot collide with the `RustCFML/` checkout.
+      - name: Fetch the released engine
+        run: |
+          mkdir -p "$RUNNER_TEMP/engine"
+          gh release download "$RUSTCFML_REF" \
+            --repo RustCFML/RustCFML \
+            --pattern 'rustcfml-linux-x86_64' \
+            --output "$RUNNER_TEMP/engine/rustcfml"
+          chmod +x "$RUNNER_TEMP/engine/rustcfml"
+          echo "$RUNNER_TEMP/engine" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/engine/rustcfml" --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # The suite that matters: `ext build`, install, then every tests/*.cfm
+      # against tests/fake_provider.py, and a closure kept across two real
+      # requests. Packaging breaks on its own, so it is caught here on the
+      # branch rather than at the tag.
+      - name: CFML tests against the fake provider
+        working-directory: rustcfml-rig
+        run: ./tests/run.sh
+
+      # Every example ported from Rig, against the fake's examples mode. No
+      # real model and no keys: the fake plays one.
+      - name: Every example against the fake provider
+        working-directory: rustcfml-rig
+        run: ./tests/examples.sh
+
+      # The same check every platform's release build runs: what is inside the
+      # archive, then the installed copy loading, calling back into CFML and
+      # speaking verified TLS.
+      - name: Check the archive and smoke-test it
+        working-directory: rustcfml-rig
+        run: .github/smoke.sh rustcfml "$(ls rig-*.rcx)"

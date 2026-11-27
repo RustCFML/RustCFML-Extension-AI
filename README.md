@@ -134,6 +134,12 @@ for `--user` versus `--dir` and where extensions are found.
 Requires **RustCFML v0.752.0 or newer**: extension tier 3, so that it can call
 CFML closures and component methods.
 
+Releases are cut by pushing a `v*` tag that matches the version in
+`Cargo.toml`. [`release.yml`](.github/workflows/release.yml) then builds each
+platform's archive on its own runner against the released v0.752.0 engine,
+installs it there and runs a smoke test (a chat and a tool-using agent against
+the fake provider, and one HTTPS request) before anything is published.
+
 ## Building it
 
 ```sh
@@ -159,6 +165,12 @@ some-dir/
 
 Only the sibling's name matters, because the dependency is
 `../RustCFML/crates/rustcfml-module`.
+
+[CI](.github/workflows/ci.yml) does the same on Linux for every push to `main`
+and every pull request: `cargo fmt`, clippy, `cargo test`, a check that
+THIRD-PARTY.txt is current and that aws-lc has not come back, then
+`tests/run.sh` and `tests/examples.sh` with the released v0.752.0 engine. No
+keys are involved; `tests/live.cfm` skips itself there.
 
 ## Examples
 
