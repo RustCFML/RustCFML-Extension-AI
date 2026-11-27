@@ -105,6 +105,12 @@ check( "a wrong base URL is a clear rig.connection error naming it", function() 
 	truthy( findNoCase( "127.0.0.1:1", msg ), msg );
 } );
 
+check( "an unknown vendor with a base URL is still an error, not a silent gateway", function() {
+	raises( "rig.config", function() { AI( "geminy", { baseUrl = BASE } ); } );
+	eq( AI( BASE & "/v1", { provider = "litellm" } ).info().format, "openai", "a URL with a label is a gateway" );
+	eq( fake().model( "fake-chat" ).chat( "[[route]]" ).text, "route: openai-chat", "the generic gateway's endpoint" );
+} );
+
 check( "an unknown vendor lists the ones Rig knows", function() {
 	var msg = raises( "rig.config", function() { AI( "no-such-vendor" ); } );
 	truthy( findNoCase( "anthropic", msg ) && findNoCase( "openai-compatible", msg ), msg );

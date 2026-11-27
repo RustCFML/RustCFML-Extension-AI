@@ -6,6 +6,10 @@ claude = function() {
 	return AI( "anthropic", { apiKey = "test-key", baseUrl = BASE, timeout = 10000 } ).model( "claude-test" );
 };
 
+check( "it really speaks the Messages API", function() {
+	eq( claude().chat( "[[route]]", { maxTokens = 50 } ).text, "route: anthropic-messages", "the endpoint that answered" );
+} );
+
 check( "chat over the Messages API", function() {
 	var r = claude().chat( "hi claude", { system = "be kind", maxTokens = 100 } );
 	eq( r.text, "echo: hi claude | system: be kind", "text" );

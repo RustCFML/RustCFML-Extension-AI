@@ -82,7 +82,7 @@ pub struct RigProvider {
 impl RigProvider {
     pub fn new(spec: &ProviderSpec) -> Result<RigProvider, AiError> {
         let http = http_client(&spec.headers)?;
-        let vendor = spec.vendor.trim().to_ascii_lowercase();
+        let vendor = canonical_vendor(&spec.vendor);
         let generic = vendor.is_empty() || GENERIC_NAMES.contains(&vendor.as_str());
 
         // A vendor Rig knows, in the format asked for (or its primary one).
@@ -95,9 +95,14 @@ impl RigProvider {
             };
             match found {
                 Some(id) => Some(id),
-                // An unknown vendor with an explicit format and a base URL is
-                // a gateway of the user's own, under a name of their own.
-                None if spec.base_url.is_some() => None,
+                // An unknown vendor is a gateway of the user's own only when
+                // they said how to reach it: a base URL AND a format (or a
+                // URL as the provider itself). A misspelt or unmapped vendor
+                // with a base URL must not quietly become an OpenAI-compatible
+                // gateway — that is how "gemini" once spoke the wrong grammar.
+                None if spec.base_url.is_some() && (spec.format.is_some() || spec.label_only) => {
+                    None
+                }
                 None => return Err(unknown_vendor(&vendor, spec.format)),
             }
         };
@@ -265,6 +270,7 @@ impl Provider for RigProvider {
         };
         Ok(Arc::new(RigEmbed {
             model: m,
+            dimensions,
             label: format!(
                 "{} embedding model [{model}] at {}",
                 self.info.vendor, self.info.base_url
@@ -289,6 +295,18 @@ impl Provider for RigProvider {
 
     fn info(&self) -> &ProviderInfo {
         &self.info
+    }
+}
+
+/// The vendor name as Rig spells it. Rig files Gemini under `gcp.gemini`;
+/// people write `gemini` or `google`.
+fn canonical_vendor(vendor: &str) -> String {
+    let v = vendor.trim().to_ascii_lowercase();
+    match v.as_str() {
+        "gemini" | "google" | "google-gemini" | "googleai" => {
+            rig_core::providers::gemini::PROVIDER_NAME.to_string()
+        }
+        _ => v,
     }
 }
 
@@ -731,6 +749,10 @@ fn usage(u: &rig_core::completion::Usage) -> Usage {
 
 struct RigEmbed {
     model: DynModel<Embedding>,
+    /// The width asked for. Rig checks it on some wires and not others, so
+    /// it is checked here for all of them: a vector of the wrong width
+    /// stored in an index is a silent, permanent bug.
+    dimensions: Option<usize>,
     label: String,
 }
 
@@ -742,6 +764,7 @@ impl EmbedBackend for RigEmbed {
     fn embed(&self, texts: Vec<String>) -> BoxFut<crate::types::Embedded> {
         let model = self.model.clone();
         let label = self.label.clone();
+        let want = self.dimensions;
         Box::pin(async move {
             let mut out = crate::types::Embedded::default();
             for chunk in texts.chunks(EMBED_BATCH) {
@@ -757,6 +780,18 @@ impl EmbedBackend for RigEmbed {
                             r.embeddings.len(),
                             chunk.len()
                         ),
+                    ));
+                }
+                if let (Some(w), Some(got)) = (
+                    want,
+                    r.embeddings
+                        .iter()
+                        .map(|e| e.vec.len())
+                        .find(|n| *n != want.unwrap_or(0)),
+                ) {
+                    return Err(AiError::new(
+                        ErrorKind::Provider,
+                        format!("{label} returned {got}-dimension vectors; {w} were asked for"),
                     ));
                 }
                 out.usage.add(&usage(&r.usage));
@@ -860,6 +895,28 @@ mod tests {
         .unwrap();
         assert_eq!(p.info.format, Format::Anthropic);
         assert_eq!(p.info.key_source, "options");
+    }
+
+    #[test]
+    fn gemini_by_its_common_name_speaks_gemini() {
+        let p = RigProvider::new(&ProviderSpec {
+            api_key: Some("k".into()),
+            base_url: Some("http://127.0.0.1:9".into()),
+            ..spec("gemini")
+        })
+        .unwrap();
+        assert_eq!(p.info.format, Format::Gemini);
+    }
+
+    #[test]
+    fn an_unknown_vendor_with_a_base_url_but_no_format_is_an_error() {
+        let e = RigProvider::new(&ProviderSpec {
+            base_url: Some("http://127.0.0.1:9".into()),
+            ..spec("nonesuch")
+        })
+        .err()
+        .unwrap();
+        assert_eq!(e.kind, ErrorKind::Config);
     }
 
     #[test]

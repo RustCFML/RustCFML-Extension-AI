@@ -89,6 +89,8 @@ pub struct ProviderSpec {
     /// Anthropic only: `anthropic-version` and `anthropic-beta` values.
     pub anthropic_version: Option<String>,
     pub anthropic_betas: Vec<String>,
+    /// The vendor is only a label: `AI( "http://…", { provider = "litellm" } )`.
+    pub label_only: bool,
 }
 
 /// What a connected provider turned out to be, for `ai.info()` and errors.

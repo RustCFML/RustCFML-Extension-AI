@@ -70,7 +70,7 @@ isAIObject( value )               // true for AI, AIModel and AIAgent objects
 |---|---|
 | `"openai-compatible"` (or `"custom"`, `"local"`) | any OpenAI-style server; needs `baseUrl` |
 | `"http://host:port/v1"` | the same, with the base URL inline |
-| `"openai"`, `"anthropic"`, `"gemini"`, `"ollama"`, `"openrouter"`, `"groq"`, `"mistral"`, `"deepseek"`, `"xai"`, `"together"`, `"azure"`, … | a vendor Rig knows (see `rigVersion().vendors`) |
+| `"openai"`, `"anthropic"`, `"gemini"` / `"google"`, `"ollama"`, `"openrouter"`, `"groq"`, `"mistral"`, `"deepseek"`, `"xai"`, `"together"`, `"azure"`, … | a vendor Rig knows (see `rigVersion().vendors`) |
 | `"anthropic/claude-opus-5-5"`, `"ollama/qwen3:4b"` | a vendor plus a default model |
 | `"zai/anthropic"` | a vendor in a named format, where it speaks more than one |
 
@@ -80,7 +80,7 @@ Options:
 |---|---|
 | `apiKey` | the key; otherwise read from the vendor's own variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) |
 | `baseUrl` | where to send requests; otherwise the vendor's variable (`OLLAMA_API_BASE_URL`, …), then its default |
-| `format` | `openai`, `anthropic` or `gemini`: the grammar to speak. With an unknown vendor name and a `baseUrl`, this is how a gateway of your own is reached |
+| `format` | `openai`, `anthropic` or `gemini`: the grammar to speak. A vendor name Rig does not know is accepted only with a `baseUrl` **and** a `format` — that is a gateway of your own. Without a format it is an error, never a silent guess |
 | `timeout` | ms for every call made through this provider (default 120000) |
 | `headers` | a struct of extra HTTP headers on every request |
 | `model` | the default model, for `model()` with no name and the shortcuts below |
@@ -227,8 +227,9 @@ for ( c in r.citations ) writeOutput( c.text & " ← " & c.sources[1].cited_text
 Any Messages-format gateway works the same way:
 `AI( "my-proxy", { format = "anthropic", baseUrl = "https://proxy.internal" } )`.
 
-**Gemini** through Rig's GenerateContent wire: `AI( "gemini" )` with
-`GEMINI_API_KEY`. Not exercised by the test suite (see the limits).
+**Gemini**, natively: `AI( "gemini" )` (or `"google"`; Rig files it as
+`gcp.gemini`) with `GEMINI_API_KEY`. Chat, tools and streaming go over
+GenerateContent, embeddings over `batchEmbedContents`.
 
 There are no embeddings on the Anthropic API; `embed()` there says so. Embed
 through any OpenAI-compatible or Gemini provider (Voyage, OpenAI, Ollama, …).
@@ -351,7 +352,9 @@ d  = model.embed( texts, { dimensions = 256, detail = true } );
 ```
 
 `dimensions` (per call, or as a `model()` option) is sent as the provider's
-width parameter, and the returned width is checked against it. Large batches
+width parameter, and the returned width is checked against it: a server that
+ignores the parameter raises `rig.provider` rather than handing back vectors
+that would not fit your index. Large batches
 are split into requests of 256 inputs and the usage summed.
 
 ## Streaming
@@ -444,15 +447,16 @@ Every failure is a catchable CFML error with a type:
 ## Notes and limits
 
 - **Tested against a fake provider, not live models.** `tests/run.sh` runs
-  everything against `tests/fake_provider.py` (OpenAI Chat Completions,
-  embeddings, Anthropic Messages, MCP). `tests/live.cfm` runs against OpenAI,
-  Anthropic and Ollama when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
-  `OLLAMA_BASE_URL` are set, and is skipped otherwise.
+  everything against `tests/fake_provider.py`, which speaks OpenAI Chat
+  Completions and embeddings, Anthropic Messages, Gemini GenerateContent and
+  embeddings, and MCP. `tests/live.cfm` runs against OpenAI, Anthropic and
+  Ollama when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OLLAMA_BASE_URL` are
+  set, and is skipped otherwise.
 - **Not covered by the suite:** OpenAI's Responses API (the default for
-  `AI( "openai" )`; `api = "chat"` uses Chat Completions), the Gemini format,
-  images in messages, and the `reasoning`/`cache` options against a real
-  provider. They go through Rig's own wires and are expected to work, but
-  have not been run.
+  `AI( "openai" )`; `api = "chat"` uses Chat Completions), images in
+  messages, and the `reasoning`/`cache` options against a real provider.
+  They go through Rig's own wires and are expected to work, but have not
+  been run.
 - Rig's Bedrock, Vertex AI and local-model companion crates are not
   included. Bedrock and Vertex are reachable through any OpenAI-compatible
   gateway (LiteLLM, for example).

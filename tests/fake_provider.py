@@ -7,6 +7,10 @@ Serves, on a free loopback port written to the file named by argv[1]:
   POST /v1/chat/completions    OpenAI Chat Completions, unary and SSE
   POST /v1/embeddings          deterministic vectors, `dimensions` honoured
   POST /v1/messages            Anthropic Messages, unary and SSE
+  POST /v1beta/models/M:generateContent (and :streamGenerateContent)
+                               Gemini GenerateContent, unary and SSE
+  POST /v1beta/models/M:batchEmbedContents
+                               Gemini embeddings
   POST /mcp                    a stateless-enough MCP server with one tool
 
 Behaviour is scripted by markers in the FIRST user message, so every turn of
@@ -29,6 +33,8 @@ a conversation sees the same script and tests need no shared server state:
   [[auth]]            HTTP 401
   [[cite]]            (Anthropic) a cited answer about the first document
   [[mcp]]             call tool `add` (or `m_add`) with a=2, b=3
+  [[route]]           "route: <which endpoint served this>", so a test can
+                      prove it reached the grammar it meant to
 
 Every reply reports usage 10 in / 5 out, so summed usage is checkable.
 """
@@ -173,6 +179,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json(400, {"error": {"message": "body is not JSON"}})
         path = self.path.split("?")[0].rstrip("/")
+        if ":batchEmbedContents" in path:
+            return self.gemini_embed(body)
+        if ":generateContent" in path or ":streamGenerateContent" in path:
+            return self.gemini(body, ":streamGenerateContent" in path)
         if path.endswith("/chat/completions"):
             return self.chat(body)
         if path.endswith("/embeddings"):
@@ -196,7 +206,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {"error": {"message": "invalid api key", "type": "invalid_request_error"}})
         if script.has("[[reject-schema]]") and rf.get("type") == "json_schema":
             return self.send_json(400, {"error": {"message": "response_format json_schema is not supported by this server"}})
-        if script.has("[[params]]"):
+        if script.has("[[route]]"):
+            kind, value = "text", "route: openai-chat"
+        elif script.has("[[params]]"):
             standard = {"model", "messages", "stream", "stream_options", "tools", "tool_choice", "temperature", "max_tokens"}
             kind, value = "text", json.dumps({k: v for k, v in body.items() if k not in standard}, sort_keys=True)
         else:
@@ -244,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(inputs, str):
             inputs = [inputs]
         dims = int(body.get("dimensions") or 8)
+        if any("[[ignore-dims]]" in t for t in inputs):
+            dims = 8  # a server that ignores the width it was asked for
         data = []
         for i, text in enumerate(inputs):
             seed = zlib.crc32(text.encode())
@@ -265,7 +279,10 @@ class Handler(BaseHTTPRequestHandler):
                                for b in m["content"] if b.get("type") == "tool_result"]
         tools = [t["name"] for t in body.get("tools", []) if "name" in t]
         usage = {"input_tokens": 10, "output_tokens": 5}
-        if script.has("[[cite]]"):
+        if script.has("[[route]]"):
+            blocks = [{"type": "text", "text": "route: anthropic-messages"}]
+            stop = "end_turn"
+        elif script.has("[[cite]]"):
             doc = next((b for m in messages if isinstance(m.get("content"), list)
                         for b in m["content"] if b.get("type") == "document"), None)
             src = (doc or {}).get("source", {}).get("data", "")
@@ -301,6 +318,60 @@ class Handler(BaseHTTPRequestHandler):
             self.sse({"type": "content_block_stop", "index": i}, "content_block_stop")
         self.sse({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 5}}, "message_delta")
         self.sse({"type": "message_stop"}, "message_stop")
+
+    # ---- Gemini GenerateContent ------------------------------------------------
+
+    def gemini(self, body, stream):
+        contents = body.get("contents", [])
+
+        def part_text(c):
+            return "".join(p.get("text", "") for p in c.get("parts", []) if "text" in p)
+
+        messages = [{"role": "user" if c.get("role", "user") == "user" else "assistant", "content": part_text(c)}
+                    for c in contents if part_text(c)]
+        system = part_text(body.get("systemInstruction") or {})
+        script = Script(messages, system)
+        results = []
+        for c in contents:
+            for p in c.get("parts", []):
+                if "functionResponse" in p:
+                    r = p["functionResponse"].get("response")
+                    if isinstance(r, dict):
+                        r = next((r[k] for k in ("result", "content", "output") if k in r), json.dumps(r))
+                    results.append(r if isinstance(r, str) else json.dumps(r))
+        script.tool_results = results
+        tools = [f["name"] for t in body.get("tools", []) for f in t.get("functionDeclarations", [])]
+        if script.has("[[route]]"):
+            kind, value = "text", "route: gemini-generate-content"
+        else:
+            kind, value = answer(script, tools, "text")
+        if kind == "tools":
+            parts = [{"functionCall": {"name": n, "args": a}} for n, a in value]
+        else:
+            parts = [{"text": value}]
+        usage = {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}
+        reply = {"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP", "index": 0}],
+                 "usageMetadata": usage, "modelVersion": "fake-gemini"}
+        if not stream:
+            return self.send_json(200, reply)
+        self.start_sse()
+        if kind == "text":
+            words = re.findall(r"\S+\s*", value) or [value]
+            for w in words[:-1]:
+                self.sse({"candidates": [{"content": {"role": "model", "parts": [{"text": w}]}, "index": 0}],
+                          "modelVersion": "fake-gemini"})
+            parts = [{"text": words[-1]}]
+        self.sse({"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP", "index": 0}],
+                  "usageMetadata": usage, "modelVersion": "fake-gemini"})
+
+    def gemini_embed(self, body):
+        out = []
+        for r in body.get("requests", []):
+            text = "".join(p.get("text", "") for p in r.get("content", {}).get("parts", []))
+            dims = int(r.get("outputDimensionality") or r.get("output_dimensionality") or 6)
+            seed = zlib.crc32(text.encode())
+            out.append({"values": [((seed >> (k % 24)) % 1000) / 1000.0 - k for k in range(dims)]})
+        self.send_json(200, {"embeddings": out})
 
     # ---- MCP (Streamable HTTP, JSON responses) -------------------------------
 

@@ -163,6 +163,7 @@ impl CfmlAi {
         if first.contains("://") {
             spec.base_url = Some(first.clone());
             spec.vendor = opt_str(opts, "provider").unwrap_or_else(|| "openai-compatible".into());
+            spec.label_only = true;
         } else if let Some((vendor, rest)) = first.split_once('/') {
             spec.vendor = vendor.to_string();
             match Format::parse(rest) {

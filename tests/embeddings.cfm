@@ -37,6 +37,13 @@ check( "one OpenAI-compatible base URL serves chat and embeddings", function() {
 	eq( arrayLen( ai.model( "fake-embed" ).embed( "both" ) ), 8, "embed" );
 } );
 
+check( "a server that ignores the requested width is caught, not stored", function() {
+	var msg = raises( "rig.provider", function() {
+		fake().model( "fake-embed" ).embed( "[[ignore-dims]] x", { dimensions = 16 } );
+	} );
+	truthy( findNoCase( "16", msg ), msg );
+} );
+
 check( "an empty batch is refused before any request", function() {
 	raises( "Expression", function() { fake().model( "fake-embed" ).embed( [] ); } );
 } );
