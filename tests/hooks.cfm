@@ -116,6 +116,14 @@ check( "a request hook patches one model call: forcing a tool on the first turn 
 	eq( deserializeJSON( p.text ).marker, "turn1", "params reached the body" );
 } );
 
+check( "a request hook's documents reach that call, and only that call", function() {
+	var r = fake().model( "fake-chat" ).agent()
+		.on( "request", function( e ) { return { documents = [ { title = "ctx", text = "RETRIEVED-CONTEXT " } ] }; } )
+		.run( "question" );
+	eq( r.text, "echo: RETRIEVED-CONTEXT question", "the document went with the prompt" );
+	truthy( !structKeyExists( r.messages[ 1 ], "documents" ), "the stored conversation does not keep it" );
+} );
+
 check( "a request hook can route a turn to another model, by name or by object", function() {
 	var r = fake().model( "fake-chat" ).agent()
 		.on( "request", function( e ) { return { model = "fake-strong" }; } )

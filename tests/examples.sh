@@ -10,18 +10,17 @@
 # terminal input from the INPUT table below.
 #
 #   ./tests/examples.sh              build, install, run them all
-#   NOBUILD=1 ./tests/examples.sh    use the installed .rcx
 #   ./tests/examples.sh rag chain    run only these
 #   RIG_VECTOR_DATASOURCE=mysql://user:pass@host:3306/db ./tests/examples.sh
 #                                    include custom_vector_store's MariaDB store
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-if [ -z "${NOBUILD:-}" ]; then
-  version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
-  build_log=$(rustcfml ext build . 2>&1) || { echo "$build_log"; echo "ext build failed"; exit 1; }
-  rustcfml ext install "rig-${version}.rcx" --user >/dev/null || { echo "install of rig-${version}.rcx failed"; exit 1; }
-fi
+# Always build and install first, as tests/run.sh does: an example run against
+# a stale .rcx passes or fails for the wrong reason.
+version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+build_log=$(rustcfml ext build . 2>&1) || { echo "$build_log"; echo "ext build failed"; exit 1; }
+rustcfml ext install "rig-${version}.rcx" --user >/dev/null || { echo "install of rig-${version}.rcx failed"; exit 1; }
 
 # Only the PID started here is ever killed.
 portfile=tests/.examples-server
