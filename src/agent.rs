@@ -260,8 +260,15 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
             .cloned()
             .collect();
         for call in open {
+            // Undecided: a call that needed approval was not given it; any
+            // other call in the same turn was only waiting alongside one that
+            // did, and runs now.
             let decision = spec.decisions.get(&call.id).cloned().unwrap_or_else(|| {
-                Decision::Deny("The user did not approve this tool call.".into())
+                if spec.needs_approval.contains(&call.name) {
+                    Decision::Deny("The user did not approve this tool call.".into())
+                } else {
+                    Decision::Approve
+                }
             });
             let outcome = match decision {
                 Decision::Approve => dispatch(&spec, &remote_index, events, &call).await?,
@@ -794,6 +801,34 @@ mod tests {
         assert_eq!(o.pending[0].name, "t");
         assert_eq!(o.messages.last().unwrap().role, Role::Assistant);
         assert!(o.tool_calls.is_empty(), "nothing ran");
+    }
+
+    #[test]
+    fn on_resume_only_approval_tools_default_to_declined() {
+        let mut a = Msg::new(Role::Assistant, "");
+        a.tool_calls.push(ToolCall {
+            id: "gated".into(),
+            name: "pay".into(),
+            args: serde_json::json!({}),
+        });
+        a.tool_calls.push(ToolCall {
+            id: "plain".into(),
+            name: "t".into(),
+            args: serde_json::json!({}),
+        });
+        let (mut s, _) = spec(vec![text("after")]);
+        s.tools.push(ToolSpec {
+            name: "pay".into(),
+            description: "".into(),
+            parameters: serde_json::json!({}),
+        });
+        s.needs_approval = vec!["pay".into()];
+        s.history = vec![Msg::user("start"), a];
+        s.input = None;
+        let o = drive(s).unwrap();
+        let by_id = |id: &str| o.tool_calls.iter().find(|c| c.id == id).unwrap().is_error;
+        assert!(by_id("gated"), "the gated call was declined");
+        assert!(!by_id("plain"), "the ordinary call ran");
     }
 
     #[test]

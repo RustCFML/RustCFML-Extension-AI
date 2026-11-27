@@ -404,8 +404,10 @@ r = agent.resume( messages, { deny = true, reason = "Over the limit." } );
 r = agent.resume( messages, { approve = true, content = "Go ahead" } );   // approve all, and say something
 ```
 
-A call that is neither approved nor denied is answered as declined, because
-providers refuse a conversation with an unanswered tool call.
+On resume every open call is settled before the model is asked again,
+because providers refuse a conversation with an unanswered tool call: an
+approval-gated call that was neither approved nor denied is answered as
+declined, and an ordinary tool call from the same turn simply runs.
 
 ### Messages
 
