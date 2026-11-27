@@ -340,7 +340,7 @@ ends the round. A handler that throws ends the run with its error.
 | event | when, and what it sees | actions |
 |---|---|---|
 | `start` | before the first model call: `input`, `messages` | `input` (rewrite), `stop` |
-| `request` | before each model call: `turn`, `messages`, `instructions`, `toolChoice`, `tools`, `usage` so far | for this call only: `instructions`, `temperature`, `maxTokens`, `toolChoice`, `tools` (narrow to these names), `params`, `messages`, `model` (a name on the same provider, or an `AIModel`); `stop` |
+| `request` | before each model call: `turn`, `messages`, `instructions`, `toolChoice`, `tools`, `usage` so far | for this call only: `instructions`, `temperature`, `maxTokens`, `toolChoice`, `tools` (narrow to these names), `params`, `documents` (context, added to the last user message), `messages`, `model` (a name on the same provider, or an `AIModel`); `stop` |
 | `response` | after each model call: `turn`, `text`, `toolCalls`, `usage` (this call's), `finishReason`, `reasoning`, `model`, `maxTokens`, `raw`, `ms` | `retry` (a string: keep the reply and send it as feedback; `true`: discard and ask again; only for a turn without tool calls, and it uses a turn), `stop` |
 | `toolCall` | before each call runs, every call of the turn first: `turn`, `id`, `name`, `args`, `resumed` | `deny` (or `skip`): answer with this reason, as an error; `result`: answer with this, as a success; `args`: run with these; `approve`: run a gated call now; `pause`: wait for a person (`stopReason = "approval"`); `stop` |
 | `toolResult` | after each call: `turn`, `id`, `name`, `args`, `result`, `isError`, `ms` | `result` (what the model sees), `isError`, `stop` |

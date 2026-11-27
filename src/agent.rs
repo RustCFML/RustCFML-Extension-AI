@@ -29,8 +29,8 @@ use serde_json::{Map, Value as Json};
 
 use crate::backend::{BoxFut, ChatBackend, Provider, StreamSink};
 use crate::types::{
-    AiError, ChatRequest, ErrorKind, GenOptions, Msg, Role, StreamPiece, ToolCall, ToolChoice,
-    ToolSpec, Turn, Usage,
+    doc_from_json, AiError, ChatRequest, Doc, ErrorKind, GenOptions, Msg, Role, StreamPiece,
+    ToolCall, ToolChoice, ToolSpec, Turn, Usage,
 };
 
 /// How structured output is asked for.
@@ -731,6 +731,8 @@ struct Patch {
     params: Map<String, Json>,
     /// History to send instead of the run's, for this call.
     messages: Option<Vec<Msg>>,
+    /// Context documents for this call, added to its last user message.
+    documents: Vec<Doc>,
     /// Another model on the same provider, by name.
     model: Option<String>,
 }
@@ -788,6 +790,16 @@ impl Patch {
         }
         if let Some(Json::String(m)) = act(a, "model") {
             p.model = Some(m.clone());
+        }
+        if let Some(v) = act(a, "documents") {
+            let items = match v {
+                Json::Array(a) => a.clone(),
+                other => vec![other.clone()],
+            };
+            for d in &items {
+                p.documents
+                    .push(doc_from_json(d).map_err(|e| bad(&format!("documents: {e}")))?);
+            }
         }
         Ok(p)
     }
@@ -1288,10 +1300,16 @@ fn build_request(
             }
         }
     }
+    let mut sent = patch.messages.clone().unwrap_or_else(|| messages.to_vec());
+    if !patch.documents.is_empty() {
+        if let Some(last) = sent.iter_mut().rev().find(|m| m.role == Role::User) {
+            last.documents.extend(patch.documents.iter().cloned());
+        }
+    }
     (
         ChatRequest {
             system,
-            messages: patch.messages.clone().unwrap_or_else(|| messages.to_vec()),
+            messages: sent,
             tools,
             tool_choice,
             temperature: patch.temperature.or(spec.temperature),
@@ -1858,6 +1876,25 @@ mod tests {
         assert_eq!(seen[1].tool_choice, None, "the patch did not stick");
         assert_eq!(seen[1].temperature, Some(0.9));
         assert_eq!(hooks.hooks.len(), 2);
+    }
+
+    #[test]
+    fn a_request_hook_adds_context_documents_to_that_call_only() {
+        let (s, seen) = spec(vec![call("t", serde_json::json!({})), text("done")]);
+        let (o, _) = drive_with(s, &["request"], |_, p| {
+            if p["turn"] == 1 {
+                serde_json::json!({ "documents": [{ "id": "style-guide", "text": "keep it short" }] })
+            } else {
+                Json::Null
+            }
+        });
+        assert!(
+            o.unwrap().messages[0].documents.is_empty(),
+            "the run's history is untouched"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].messages[0].documents[0].text, "keep it short");
+        assert!(seen[1].messages[0].documents.is_empty());
     }
 
     #[test]
