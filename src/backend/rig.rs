@@ -16,8 +16,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 use rig_core::catalog::{Catalog, ModelFacts};
 use rig_core::completion::message::{
-    CallId, DocumentContent, DocumentData, DocumentMediaType, ImageMediaType, MimeType,
-    ToolName, ToolResult, ToolResultContent, UserContent,
+    CallId, DocumentContent, DocumentData, DocumentMediaType, ImageMediaType, MimeType, ToolName,
+    ToolResult, ToolResultContent, UserContent,
 };
 use rig_core::completion::{
     AssistantContent, AssistantMessage, CachePoint, CacheRetention, CompletionRequest,
@@ -33,7 +33,9 @@ use rig_core::streaming::{Item, StreamEvent};
 use rig_core::DynModel;
 use serde_json::{Map, Value as Json};
 
-use super::{BoxFut, ChatBackend, DeltaSink, EmbedBackend, Format, Provider, ProviderInfo, ProviderSpec};
+use super::{
+    BoxFut, ChatBackend, DeltaSink, EmbedBackend, Format, Provider, ProviderInfo, ProviderSpec,
+};
 use crate::types::{AiError, ChatRequest, ErrorKind, Msg, Role, ToolCall, ToolChoice, Turn, Usage};
 
 /// The names that mean "an OpenAI-compatible server Rig has no preset for".
@@ -151,12 +153,13 @@ impl RigProvider {
             ));
         }
 
-        let api: String;
-        match &mut config {
+        let api: String = match &mut config {
             ProviderConfig::OpenAi(c) => {
                 if let Some(a) = &spec.api {
                     let route = match a.to_ascii_lowercase().as_str() {
-                        "chat" | "chatcompletions" | "chat_completions" | "completions" => Route::Chat,
+                        "chat" | "chatcompletions" | "chat_completions" | "completions" => {
+                            Route::Chat
+                        }
                         "responses" => Route::Responses,
                         other => {
                             return Err(AiError::config(format!(
@@ -166,12 +169,12 @@ impl RigProvider {
                     };
                     *c = c.clone().with_route(route);
                 }
-                api = match c.completion_route() {
+                match c.completion_route() {
                     Route::Chat => "chat".into(),
                     Route::Responses => "responses".into(),
                     #[allow(unreachable_patterns)]
                     _ => "other".into(),
-                };
+                }
             }
             ProviderConfig::Anthropic(c) => {
                 if let Some(v) = &spec.anthropic_version {
@@ -180,10 +183,10 @@ impl RigProvider {
                 for b in &spec.anthropic_betas {
                     *c = c.clone().with_beta(b.clone());
                 }
-                api = "messages".into();
+                "messages".into()
             }
-            ProviderConfig::Gemini(_) => api = "generateContent".into(),
-        }
+            ProviderConfig::Gemini(_) => "generateContent".into(),
+        };
 
         let format = match config.format() {
             RigFormat::OpenAi => Format::OpenAi,
@@ -203,7 +206,12 @@ impl RigProvider {
             api,
             key_source,
         };
-        Ok(RigProvider { config, id, http, info })
+        Ok(RigProvider {
+            config,
+            id,
+            http,
+            info,
+        })
     }
 
     fn facts(&self, model: &str) -> ModelFacts {
@@ -224,7 +232,10 @@ impl Provider for RigProvider {
             .completion_model(model, self.http.clone(), self.facts(model));
         Ok(Arc::new(RigChat {
             model: m,
-            label: format!("{} model [{model}] at {}", self.info.vendor, self.info.base_url),
+            label: format!(
+                "{} model [{model}] at {}",
+                self.info.vendor, self.info.base_url
+            ),
         }))
     }
 
@@ -254,7 +265,10 @@ impl Provider for RigProvider {
         };
         Ok(Arc::new(RigEmbed {
             model: m,
-            label: format!("{} embedding model [{model}] at {}", self.info.vendor, self.info.base_url),
+            label: format!(
+                "{} embedding model [{model}] at {}",
+                self.info.vendor, self.info.base_url
+            ),
         }))
     }
 
@@ -402,7 +416,10 @@ fn tool_name(name: &str) -> Result<ToolName, AiError> {
 fn build_request(req: ChatRequest) -> Result<CompletionRequest, AiError> {
     let mut history = to_rig_messages(&req.messages)?;
     let prompt = history.pop().ok_or_else(|| {
-        AiError::new(ErrorKind::Request, "a chat request needs at least one message")
+        AiError::new(
+            ErrorKind::Request,
+            "a chat request needs at least one message",
+        )
     })?;
     let mut r = CompletionRequest::new(prompt).messages(history);
     if let Some(system) = req.system.filter(|s| !s.is_empty()) {
@@ -427,7 +444,10 @@ fn build_request(req: ChatRequest) -> Result<CompletionRequest, AiError> {
             ToolChoice::None => Rc::None,
             ToolChoice::Required => Rc::Required,
             ToolChoice::Specific(names) => Rc::Specific {
-                function_names: names.iter().map(|n| tool_name(n)).collect::<Result<_, _>>()?,
+                function_names: names
+                    .iter()
+                    .map(|n| tool_name(n))
+                    .collect::<Result<_, _>>()?,
             },
         });
     }
@@ -439,7 +459,10 @@ fn build_request(req: ChatRequest) -> Result<CompletionRequest, AiError> {
     }
     if let Some(schema) = req.output_schema {
         let schema = rig_core::schemars::Schema::try_from(schema).map_err(|_| {
-            AiError::new(ErrorKind::Request, "the output schema must be a JSON-schema struct")
+            AiError::new(
+                ErrorKind::Request,
+                "the output schema must be a JSON-schema struct",
+            )
         })?;
         r = r.output_schema(schema);
     }
@@ -559,7 +582,11 @@ fn to_rig_messages(msgs: &[Msg]) -> Result<Vec<Message>, AiError> {
                     content.push(AssistantContent::text(m.text.clone()));
                 }
                 for c in &m.tool_calls {
-                    let call = AssistantContent::tool_call(c.id.clone(), tool_name(&c.name)?, c.args.clone());
+                    let call = AssistantContent::tool_call(
+                        c.id.clone(),
+                        tool_name(&c.name)?,
+                        c.args.clone(),
+                    );
                     if let AssistantContent::ToolCall(tc) = &call {
                         ids.insert(c.id.clone(), tc.id.clone());
                     }
@@ -572,10 +599,18 @@ fn to_rig_messages(msgs: &[Msg]) -> Result<Vec<Message>, AiError> {
             }
             Role::Tool => {
                 let wire = m.tool_call_id.clone().unwrap_or_default();
-                let call = ids.get(&wire).cloned().unwrap_or_else(|| CallId::from_wire(wire));
+                let call = ids
+                    .get(&wire)
+                    .cloned()
+                    .unwrap_or_else(|| CallId::from_wire(wire));
                 pending.push(ToolResult {
                     call,
-                    name: tool_name(m.tool_name.as_deref().filter(|n| !n.is_empty()).unwrap_or("tool"))?,
+                    name: tool_name(
+                        m.tool_name
+                            .as_deref()
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or("tool"),
+                    )?,
                     content: vec![ToolResultContent::text(if m.text.is_empty() {
                         "(no output)".to_string()
                     } else {
@@ -609,11 +644,17 @@ fn document(d: &crate::types::Doc) -> UserContent {
 }
 
 fn image(i: &crate::types::Img) -> Result<UserContent, AiError> {
-    let media = i.media_type.as_deref().and_then(ImageMediaType::from_mime_type);
+    let media = i
+        .media_type
+        .as_deref()
+        .and_then(ImageMediaType::from_mime_type);
     match (&i.url, &i.data) {
         (_, Some(data)) => Ok(UserContent::image_base64(data.clone(), media, None)),
         (Some(url), None) => Ok(UserContent::image_url(url.clone(), media, None)),
-        _ => Err(AiError::new(ErrorKind::Request, "an image needs a url or data")),
+        _ => Err(AiError::new(
+            ErrorKind::Request,
+            "an image needs a url or data",
+        )),
     }
 }
 
@@ -653,7 +694,13 @@ fn turn_from(resp: CompletionResponse) -> Result<Turn, AiError> {
             Some(FinishReason::ContentFilter) => "content_filter".into(),
             Some(FinishReason::Other(o)) => o,
             Some(_) => "other".into(),
-            None => if tool_calls.is_empty() { "stop".into() } else { "tool_calls".into() },
+            None => {
+                if tool_calls.is_empty() {
+                    "stop".into()
+                } else {
+                    "tool_calls".into()
+                }
+            }
         },
         model: resp.model().map(str::to_string),
         raw: resp.raw.clone(),
@@ -747,9 +794,10 @@ fn map_err(label: &str, e: ProviderError) -> AiError {
         (_, Some(429)) => ErrorKind::RateLimit,
         (ProviderError::Http(_), _) => ErrorKind::Connection,
         (ProviderError::Stalled(_), _) => ErrorKind::Timeout,
-        (ProviderError::UnsupportedOption(_) | ProviderError::Request(_) | ProviderError::Url(_), _) => {
-            ErrorKind::Request
-        }
+        (
+            ProviderError::UnsupportedOption(_) | ProviderError::Request(_) | ProviderError::Url(_),
+            _,
+        ) => ErrorKind::Request,
         _ => ErrorKind::Provider,
     };
     let message = match kind {
@@ -759,13 +807,23 @@ fn map_err(label: &str, e: ProviderError) -> AiError {
     AiError::new(kind, message).with_status(status)
 }
 
+/// Every vendor/format selection this build of Rig can configure.
+pub fn vendors() -> Vec<String> {
+    let mut v: Vec<String> = ProviderId::all().map(|id| id.to_string()).collect();
+    v.push("openai-compatible/openai".into());
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::Doc;
 
     fn spec(vendor: &str) -> ProviderSpec {
-        ProviderSpec { vendor: vendor.into(), ..ProviderSpec::default() }
+        ProviderSpec {
+            vendor: vendor.into(),
+            ..ProviderSpec::default()
+        }
     }
 
     #[test]
@@ -812,8 +870,16 @@ mod tests {
 
     #[test]
     fn tool_results_follow_their_call_and_group_into_one_user_turn() {
-        let call = ToolCall { id: "c1".into(), name: "f".into(), args: serde_json::json!({}) };
-        let call2 = ToolCall { id: "c2".into(), name: "g".into(), args: serde_json::json!({}) };
+        let call = ToolCall {
+            id: "c1".into(),
+            name: "f".into(),
+            args: serde_json::json!({}),
+        };
+        let call2 = ToolCall {
+            id: "c2".into(),
+            name: "g".into(),
+            args: serde_json::json!({}),
+        };
         let mut a = Msg::new(Role::Assistant, "");
         a.tool_calls = vec![call.clone(), call2.clone()];
         let msgs = vec![
@@ -833,7 +899,12 @@ mod tests {
     #[test]
     fn documents_carry_anthropic_citation_params() {
         let mut m = Msg::user("summarise");
-        m.documents.push(Doc { text: "body".into(), title: Some("T".into()), citations: true, ..Doc::default() });
+        m.documents.push(Doc {
+            text: "body".into(),
+            title: Some("T".into()),
+            citations: true,
+            ..Doc::default()
+        });
         let rig = to_rig_messages(&[m]).unwrap();
         let json = serde_json::to_value(&rig[0]).unwrap();
         let s = json.to_string();
@@ -848,11 +919,4 @@ mod tests {
         let rig = to_rig_messages(&[Msg::user("q"), m]).unwrap();
         assert!(matches!(&rig[1], Message::Assistant(a) if a.text() == "hello"));
     }
-}
-
-/// Every vendor/format selection this build of Rig can configure.
-pub fn vendors() -> Vec<String> {
-    let mut v: Vec<String> = ProviderId::all().map(|id| id.to_string()).collect();
-    v.push("openai-compatible/openai".into());
-    v
 }

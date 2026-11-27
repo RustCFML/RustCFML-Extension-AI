@@ -69,7 +69,10 @@ impl McpServer {
 }
 
 fn mcp_err(url: &str, what: &str, e: impl std::fmt::Display) -> AiError {
-    AiError::new(ErrorKind::Connection, format!("MCP server {url}: {what}: {e}"))
+    AiError::new(
+        ErrorKind::Connection,
+        format!("MCP server {url}: {what}: {e}"),
+    )
 }
 
 async fn connect(inner: &Inner) -> Result<Session, AiError> {
@@ -98,10 +101,18 @@ async fn connect(inner: &Inner) -> Result<Session, AiError> {
         rig_rmcp::client_config("rustcfml-rig", env!("CARGO_PKG_VERSION")).serve(transport),
     )
     .await
-    .map_err(|_| AiError::new(ErrorKind::Timeout, format!("MCP server {}: the handshake timed out", inner.url)))?
+    .map_err(|_| {
+        AiError::new(
+            ErrorKind::Timeout,
+            format!("MCP server {}: the handshake timed out", inner.url),
+        )
+    })?
     .map_err(|e| mcp_err(&inner.url, "could not connect", e))?;
     let conn = rig_rmcp::McpConnection::new(service);
-    let tools = conn.tools().await.map_err(|e| mcp_err(&inner.url, "could not list tools", e))?;
+    let tools = conn
+        .tools()
+        .await
+        .map_err(|e| mcp_err(&inner.url, "could not list tools", e))?;
     let mut specs = Vec::new();
     let mut names = HashMap::new();
     for t in tools {
@@ -130,7 +141,11 @@ impl RemoteTools for McpServer {
     }
 
     fn specs(&self) -> Vec<ToolSpec> {
-        self.inner.session.get().map(|s| s.specs.clone()).unwrap_or_default()
+        self.inner
+            .session
+            .get()
+            .map(|s| s.specs.clone())
+            .unwrap_or_default()
     }
 
     fn call(&self, name: &str, args: Json) -> BoxFut<ToolOutcome> {
@@ -144,7 +159,9 @@ impl RemoteTools for McpServer {
             let started = Instant::now();
             let result = tokio::time::timeout(inner.timeout, session.conn.peer().call_tool(params))
                 .await
-                .map_err(|_| AiError::new(ErrorKind::Timeout, format!("MCP tool [{name}] timed out")))?
+                .map_err(|_| {
+                    AiError::new(ErrorKind::Timeout, format!("MCP tool [{name}] timed out"))
+                })?
                 .map_err(|e| mcp_err(&inner.url, &format!("tool [{name}] failed"), e))?;
             let text: Vec<String> = result
                 .content

@@ -44,8 +44,17 @@ pub struct Bridge<'a> {
 }
 
 impl<'a> Bridge<'a> {
-    pub fn new(ctx: &'a Ctx, tools: HashMap<String, ToolImpl<'a>>, on_delta: Option<Value<'a>>) -> Self {
-        Bridge { ctx, tools, on_delta, invoker: None }
+    pub fn new(
+        ctx: &'a Ctx,
+        tools: HashMap<String, ToolImpl<'a>>,
+        on_delta: Option<Value<'a>>,
+    ) -> Self {
+        Bridge {
+            ctx,
+            tools,
+            on_delta,
+            invoker: None,
+        }
     }
 
     /// Run the agent loop to completion, servicing it from this thread.
@@ -120,7 +129,10 @@ impl<'a> Bridge<'a> {
         let invoker = self.invoker()?;
         let ctx = self.ctx;
         let Some(imp) = self.tools.get(&call.name) else {
-            return Ok(fail(format!("tool [{}] has no implementation in this run", call.name)));
+            return Ok(fail(format!(
+                "tool [{}] has no implementation in this run",
+                call.name
+            )));
         };
         let args = convert::to_cfml(ctx, &call.args)?;
         let r = match imp {
@@ -131,22 +143,33 @@ impl<'a> Bridge<'a> {
         };
         let ms = started.elapsed().as_millis() as u64;
         if r.key("ok").is_true() {
-            let v = if r.has_key("value") { r.key("value") } else { ctx.null() };
+            let v = if r.has_key("value") {
+                r.key("value")
+            } else {
+                ctx.null()
+            };
             let value = convert::to_json(v)?;
             let content = match &value {
                 Json::String(s) => s.clone(),
                 Json::Null => "(no output)".to_string(),
                 other => other.to_string(),
             };
-            Ok(ToolOutcome { content, value, is_error: false, ms })
+            Ok(ToolOutcome {
+                content,
+                value,
+                is_error: false,
+                ms,
+            })
         } else {
             let message = r.key("message").to_string();
             let kind = r.key("type").to_string();
-            let mut o = fail(if kind.is_empty() || kind.eq_ignore_ascii_case("application") {
-                message
-            } else {
-                format!("{message} ({kind})")
-            });
+            let mut o = fail(
+                if kind.is_empty() || kind.eq_ignore_ascii_case("application") {
+                    message
+                } else {
+                    format!("{message} ({kind})")
+                },
+            );
             o.ms = ms;
             Ok(o)
         }
@@ -190,9 +213,18 @@ pub fn outcome_to_cfml<'a>(ctx: &'a Ctx, o: &RunOutcome, raw: bool) -> Result<Va
         pending.push(t)?;
     }
     s.put("pending", pending)?;
-    s.put("model", o.model.as_deref().map(|m| ctx.string(m)).unwrap_or_else(|| ctx.null()))?;
+    s.put(
+        "model",
+        o.model
+            .as_deref()
+            .map(|m| ctx.string(m))
+            .unwrap_or_else(|| ctx.null()),
+    )?;
     s.put("reasoning", ctx.string(&o.reasoning))?;
-    s.put("citations", convert::to_cfml(ctx, &Json::Array(o.citations.clone()))?)?;
+    s.put(
+        "citations",
+        convert::to_cfml(ctx, &Json::Array(o.citations.clone()))?,
+    )?;
     if let Some(m) = o.output_mode {
         s.put("outputMode", ctx.string(m))?;
     }

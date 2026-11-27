@@ -31,7 +31,9 @@ fn lower(method: &str) -> String {
 }
 
 fn timeout_of(opts: Option<Value<'_>>, default_ms: u64) -> Result<Duration> {
-    Ok(Duration::from_millis(opt_u64(opts, "timeout")?.unwrap_or(default_ms).max(1)))
+    Ok(Duration::from_millis(
+        opt_u64(opts, "timeout")?.unwrap_or(default_ms).max(1),
+    ))
 }
 
 fn struct_opts<'a>(v: Option<Value<'a>>, what: &str) -> Result<Option<Value<'a>>> {
@@ -65,8 +67,15 @@ fn gen_options(opts: Option<Value<'_>>, base: &GenOptions) -> Result<GenOptions>
     if let Some(v) = opt(opts, "stop") {
         g.stop = match convert::to_json(v)? {
             Json::String(s) => vec![s],
-            Json::Array(a) => a.into_iter().filter_map(|s| s.as_str().map(str::to_string)).collect(),
-            _ => return Err(Error::expression("stop must be a string or an array of strings")),
+            Json::Array(a) => a
+                .into_iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect(),
+            _ => {
+                return Err(Error::expression(
+                    "stop must be a string or an array of strings",
+                ))
+            }
         };
     }
     if let Some(v) = opt_str(opts, "reasoning") {
@@ -106,12 +115,14 @@ fn input_message(v: Value<'_>, opts: Option<Value<'_>>) -> Result<Msg> {
     };
     if let Some(d) = opt(opts, "documents") {
         for item in json_list(d)? {
-            msg.documents.push(doc_from_json(&item).map_err(Error::expression)?);
+            msg.documents
+                .push(doc_from_json(&item).map_err(Error::expression)?);
         }
     }
     if let Some(i) = opt(opts, "images") {
         for item in json_list(i)? {
-            msg.images.push(img_from_json(&item).map_err(Error::expression)?);
+            msg.images
+                .push(img_from_json(&item).map_err(Error::expression)?);
         }
     }
     Ok(msg)
@@ -179,15 +190,23 @@ impl CfmlAi {
         }
         if let Some(h) = opt(opts, "headers") {
             if !convert::is_struct(h) {
-                return Err(Error::expression("headers must be a struct of name = value"));
+                return Err(Error::expression(
+                    "headers must be a struct of name = value",
+                ));
             }
             for k in h.keys()? {
                 spec.headers.push((k.to_string(), h.key(k).to_string()));
             }
         }
-        let timeout_ms = opt_u64(opts, "timeout")?.unwrap_or(DEFAULT_TIMEOUT_MS).max(1);
+        let timeout_ms = opt_u64(opts, "timeout")?
+            .unwrap_or(DEFAULT_TIMEOUT_MS)
+            .max(1);
         let provider = backend::connect(&spec).map_err(|e| e.to_cfml())?;
-        Ok(CfmlAi { provider, default_model, timeout_ms })
+        Ok(CfmlAi {
+            provider,
+            default_model,
+            timeout_ms,
+        })
     }
 
     fn model_named(&self, name: Option<String>, opts: Option<Value<'_>>) -> Result<CfmlModel> {
@@ -222,7 +241,9 @@ impl NativeClass for CfmlAi {
     fn call<'a>(&self, ctx: &'a Ctx, method: &str, args: &[Value<'a>]) -> Result<Value<'a>> {
         match lower(method).as_str() {
             "model" => {
-                let name = arg(args, 0).map(|v| v.to_string()).filter(|s| !s.is_empty());
+                let name = arg(args, 0)
+                    .map(|v| v.to_string())
+                    .filter(|s| !s.is_empty());
                 let opts = struct_opts(arg(args, 1), "model() options")?;
                 Ok(ctx.new_object(self.model_named(name, opts)?))
             }
@@ -236,15 +257,22 @@ impl NativeClass for CfmlAi {
                 s.put("keySource", ctx.string(&i.key_source))?;
                 s.put(
                     "defaultModel",
-                    self.default_model.as_deref().map(|m| ctx.string(m)).unwrap_or_else(|| ctx.null()),
+                    self.default_model
+                        .as_deref()
+                        .map(|m| ctx.string(m))
+                        .unwrap_or_else(|| ctx.null()),
                 )?;
                 s.put("timeout", ctx.int(self.timeout_ms as i64))?;
                 Ok(s)
             }
             "models" => {
                 let fut = self.provider.models();
-                let ids = runtime::block_on(fut, Duration::from_millis(self.timeout_ms), "listing models")
-                    .map_err(|e| e.to_cfml())?;
+                let ids = runtime::block_on(
+                    fut,
+                    Duration::from_millis(self.timeout_ms),
+                    "listing models",
+                )
+                .map_err(|e| e.to_cfml())?;
                 let arr = ctx.array_with_capacity(ids.len());
                 for id in ids {
                     arr.push(ctx.string(id))?;
@@ -284,7 +312,12 @@ pub struct CfmlModel {
 }
 
 impl CfmlModel {
-    fn new(provider: Arc<dyn Provider>, name: String, timeout_ms: u64, opts: Option<Value<'_>>) -> Result<Self> {
+    fn new(
+        provider: Arc<dyn Provider>,
+        name: String,
+        timeout_ms: u64,
+        opts: Option<Value<'_>>,
+    ) -> Result<Self> {
         let chat = provider.chat(&name).map_err(|e| e.to_cfml())?;
         let defaults = ModelDefaults {
             system: opt_str(opts, "system"),
@@ -295,11 +328,18 @@ impl CfmlModel {
             gen: gen_options(opts, &GenOptions::default())?,
         };
         let timeout_ms = opt_u64(opts, "timeout")?.unwrap_or(timeout_ms).max(1);
-        Ok(CfmlModel { provider, chat, name, timeout_ms, defaults })
+        Ok(CfmlModel {
+            provider,
+            chat,
+            name,
+            timeout_ms,
+            defaults,
+        })
     }
 
     fn chat<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
-        let input = arg(args, 0).ok_or_else(|| Error::expression("chat() needs a prompt or an array of messages"))?;
+        let input = arg(args, 0)
+            .ok_or_else(|| Error::expression("chat() needs a prompt or an array of messages"))?;
         let opts = struct_opts(arg(args, 1), "chat() options")?;
         let mut req = ChatRequest {
             system: opt_str(opts, "system").or_else(|| self.defaults.system.clone()),
@@ -319,7 +359,8 @@ impl CfmlModel {
             req.tools = tool_specs_from(t)?;
         }
         if let Some(c) = opt(opts, "toolChoice") {
-            req.tool_choice = Some(ToolChoice::parse(&convert::to_json(c)?).map_err(Error::expression)?);
+            req.tool_choice =
+                Some(ToolChoice::parse(&convert::to_json(c)?).map_err(Error::expression)?);
         }
         let schema = match opt(opts, "output").or_else(|| opt(opts, "schema")) {
             Some(s) => Some(convert::to_json(s)?),
@@ -334,22 +375,40 @@ impl CfmlModel {
         s.put("text", ctx.string(&turn.text))?;
         s.put("usage", convert::to_cfml(ctx, &turn.usage.to_json())?)?;
         s.put("finishReason", ctx.string(&turn.finish_reason))?;
-        s.put("model", turn.model.as_deref().map(|m| ctx.string(m)).unwrap_or_else(|| ctx.null()))?;
+        s.put(
+            "model",
+            turn.model
+                .as_deref()
+                .map(|m| ctx.string(m))
+                .unwrap_or_else(|| ctx.null()),
+        )?;
         let calls = ctx.array_with_capacity(turn.tool_calls.len());
         for c in &turn.tool_calls {
-            calls.push(convert::to_cfml(ctx, &serde_json::json!({ "id": c.id, "name": c.name, "args": c.args }))?)?;
+            calls.push(convert::to_cfml(
+                ctx,
+                &serde_json::json!({ "id": c.id, "name": c.name, "args": c.args }),
+            )?)?;
         }
         s.put("toolCalls", calls)?;
         s.put("reasoning", ctx.string(&turn.reasoning))?;
-        s.put("citations", convert::to_cfml(ctx, &Json::Array(turn.citations.clone()))?)?;
-        let message = turn.message.clone().unwrap_or_else(|| Msg::new(Role::Assistant, turn.text.clone()));
+        s.put(
+            "citations",
+            convert::to_cfml(ctx, &Json::Array(turn.citations.clone()))?,
+        )?;
+        let message = turn
+            .message
+            .clone()
+            .unwrap_or_else(|| Msg::new(Role::Assistant, turn.text.clone()));
         s.put("message", convert::to_cfml(ctx, &message.to_json())?)?;
         if schema.is_some() {
             let parsed = rig_core_json_in_text(&turn.text);
-            s.put("output", match parsed {
-                Some(v) => convert::to_cfml(ctx, &v)?,
-                None => ctx.null(),
-            })?;
+            s.put(
+                "output",
+                match parsed {
+                    Some(v) => convert::to_cfml(ctx, &v)?,
+                    None => ctx.null(),
+                },
+            )?;
         }
         if opt_bool(opts, "raw").unwrap_or(false) {
             s.put("raw", convert::to_cfml(ctx, &turn.raw)?)?;
@@ -358,7 +417,8 @@ impl CfmlModel {
     }
 
     fn embed<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
-        let input = arg(args, 0).ok_or_else(|| Error::expression("embed() needs a string or an array of strings"))?;
+        let input = arg(args, 0)
+            .ok_or_else(|| Error::expression("embed() needs a string or an array of strings"))?;
         let opts = struct_opts(arg(args, 1), "embed() options")?;
         let single = input.kind() != abi::ty::ARRAY;
         let texts: Vec<String> = if single {
@@ -369,10 +429,16 @@ impl CfmlModel {
         if texts.is_empty() {
             return Err(Error::expression("embed() was given an empty array"));
         }
-        let dims = opt_u64(opts, "dimensions")?.map(|d| d as usize).or(self.defaults.dimensions);
-        let embedder = self.provider.embedder(&self.name, dims).map_err(|e| e.to_cfml())?;
+        let dims = opt_u64(opts, "dimensions")?
+            .map(|d| d as usize)
+            .or(self.defaults.dimensions);
+        let embedder = self
+            .provider
+            .embedder(&self.name, dims)
+            .map_err(|e| e.to_cfml())?;
         let deadline = timeout_of(opts, self.timeout_ms)?;
-        let out = runtime::block_on(embedder.embed(texts), deadline, "embed()").map_err(|e| e.to_cfml())?;
+        let out = runtime::block_on(embedder.embed(texts), deadline, "embed()")
+            .map_err(|e| e.to_cfml())?;
 
         let vector = |v: &Vec<f64>| -> Result<Value<'a>> {
             let a = ctx.array_with_capacity(v.len());
@@ -395,10 +461,16 @@ impl CfmlModel {
         }
         let s = ctx.strukt();
         s.put(if single { "vector" } else { "vectors" }, vectors)?;
-        s.put("dimensions", ctx.int(out.vectors.first().map(|v| v.len()).unwrap_or(0) as i64))?;
+        s.put(
+            "dimensions",
+            ctx.int(out.vectors.first().map(|v| v.len()).unwrap_or(0) as i64),
+        )?;
         s.put("count", ctx.int(out.vectors.len() as i64))?;
         s.put("usage", convert::to_cfml(ctx, &out.usage.to_json())?)?;
-        s.put("model", ctx.string(out.model.as_deref().unwrap_or(&self.name)))?;
+        s.put(
+            "model",
+            ctx.string(out.model.as_deref().unwrap_or(&self.name)),
+        )?;
         Ok(s)
     }
 }
@@ -412,12 +484,23 @@ fn tool_specs_from(v: Value<'_>) -> Result<Vec<ToolSpec>> {
     json_list(v)?
         .into_iter()
         .map(|t| {
-            let o = t.as_object().ok_or_else(|| Error::expression("each tool is a struct with name, description and parameters"))?;
-            let get = |k: &str| o.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
+            let o = t.as_object().ok_or_else(|| {
+                Error::expression("each tool is a struct with name, description and parameters")
+            })?;
+            let get = |k: &str| {
+                o.iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(k))
+                    .map(|(_, v)| v.clone())
+            };
             Ok(ToolSpec {
-                name: get("name").and_then(|n| n.as_str().map(str::to_string)).ok_or_else(|| Error::expression("a tool needs a name"))?,
-                description: get("description").and_then(|n| n.as_str().map(str::to_string)).unwrap_or_default(),
-                parameters: get("parameters").unwrap_or_else(|| serde_json::json!({ "type": "object", "properties": {} })),
+                name: get("name")
+                    .and_then(|n| n.as_str().map(str::to_string))
+                    .ok_or_else(|| Error::expression("a tool needs a name"))?,
+                description: get("description")
+                    .and_then(|n| n.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                parameters: get("parameters")
+                    .unwrap_or_else(|| serde_json::json!({ "type": "object", "properties": {} })),
             })
         })
         .collect()
@@ -427,7 +510,9 @@ impl NativeClass for CfmlModel {
     const CLASS_NAME: &'static str = "AIModel";
 
     fn new(_ctx: &Ctx, _args: &[Value]) -> Result<Self> {
-        Err(Error::new("create a model with AI( … ).model( name ), not createObject()"))
+        Err(Error::new(
+            "create a model with AI( … ).model( name ), not createObject()",
+        ))
     }
 
     fn method_params(method: &str) -> Option<&'static str> {
@@ -514,15 +599,22 @@ impl CfmlAgent {
         let mut st = self.state();
         // Declaring a name again replaces it, so a builder can be re-run
         // with a changed tool without starting over.
-        st.tools.retain(|t| !t.spec.name.eq_ignore_ascii_case(&tool.spec.name));
+        st.tools
+            .retain(|t| !t.spec.name.eq_ignore_ascii_case(&tool.spec.name));
         st.tools.push(tool);
     }
 
     /// `.tool( name, description, parameters [, fn or { handler, needsApproval } ] )`
     fn tool<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<()> {
-        let name = arg(args, 0).map(|v| v.to_string()).filter(|s| !s.is_empty())
+        let name = arg(args, 0)
+            .map(|v| v.to_string())
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::expression("tool() needs a name"))?;
-        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') || name.len() > 64 {
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || name.len() > 64
+        {
             return Err(Error::expression(format!(
                 "tool name [{name}] must be 1-64 letters, digits, _ or -, which is what every provider accepts"
             )));
@@ -533,7 +625,9 @@ impl CfmlAgent {
             None => serde_json::json!({ "type": "object", "properties": {} }),
         };
         if !parameters.is_object() {
-            return Err(Error::expression("tool() parameters must be a JSON-schema struct"));
+            return Err(Error::expression(
+                "tool() parameters must be a JSON-schema struct",
+            ));
         }
         let mut stored = Stored::None;
         let mut needs_approval = false;
@@ -549,19 +643,33 @@ impl CfmlAgent {
                 }
                 needs_approval = opt_bool(Some(extra), "needsApproval").unwrap_or(false);
             } else {
-                return Err(Error::expression("tool()'s fourth argument is a function or { handler, needsApproval }"));
+                return Err(Error::expression(
+                    "tool()'s fourth argument is a function or { handler, needsApproval }",
+                ));
             }
         }
-        self.add_tool(AgentTool { spec: ToolSpec { name, description, parameters }, stored, needs_approval });
+        self.add_tool(AgentTool {
+            spec: ToolSpec {
+                name,
+                description,
+                parameters,
+            },
+            stored,
+            needs_approval,
+        });
         Ok(())
     }
 
     /// `.tools( componentInstanceOrPath [, { needsApproval = [ names ] } ] )`
     fn tools<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<()> {
-        let target = arg(args, 0).ok_or_else(|| Error::expression("tools() needs a component or a component path"))?;
+        let target = arg(args, 0)
+            .ok_or_else(|| Error::expression("tools() needs a component or a component path"))?;
         let opts = struct_opts(arg(args, 1), "tools() options")?;
         let approval: Vec<String> = match opt(opts, "needsApproval") {
-            Some(v) => json_list(v)?.into_iter().filter_map(|s| s.as_str().map(str::to_string)).collect(),
+            Some(v) => json_list(v)?
+                .into_iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect(),
             None => Vec::new(),
         };
         let (meta, holder): (Json, Option<Arc<Kept>>) = if target.kind() == abi::ty::STRING {
@@ -569,9 +677,14 @@ impl CfmlAgent {
             (convert::to_json(ctx.component_metadata(&path)?)?, None)
         } else if target.kind() == abi::ty::COMPONENT {
             let m = ctx.call("getMetadata", &[target])?;
-            (convert::to_json(m)?, Some(Arc::new(Kept::keep(ctx, target)?)))
+            (
+                convert::to_json(m)?,
+                Some(Arc::new(Kept::keep(ctx, target)?)),
+            )
         } else {
-            return Err(Error::expression("tools() takes a component instance or a component path"));
+            return Err(Error::expression(
+                "tools() takes a component instance or a component path",
+            ));
         };
         let found = schema::tools_from_metadata(&meta).map_err(Error::expression)?;
         if found.is_empty() {
@@ -580,15 +693,31 @@ impl CfmlAgent {
                  `function weather( required string city ) tool=\"Current weather\" {}`",
             ));
         }
-        let path = if holder.is_none() { Some(target.to_string()) } else { None };
+        let path = if holder.is_none() {
+            Some(target.to_string())
+        } else {
+            None
+        };
         for t in found {
-            let needs = approval.iter().any(|a| a.eq_ignore_ascii_case(&t.spec.name));
+            let needs = approval
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(&t.spec.name));
             let stored = match (&holder, &path) {
-                (Some(obj), _) => Stored::Instance { obj: obj.clone(), method: t.method.clone() },
-                (None, Some(p)) => Stored::Path { path: p.clone(), method: t.method.clone() },
+                (Some(obj), _) => Stored::Instance {
+                    obj: obj.clone(),
+                    method: t.method.clone(),
+                },
+                (None, Some(p)) => Stored::Path {
+                    path: p.clone(),
+                    method: t.method.clone(),
+                },
                 _ => Stored::None,
             };
-            self.add_tool(AgentTool { spec: t.spec, stored, needs_approval: needs });
+            self.add_tool(AgentTool {
+                spec: t.spec,
+                stored,
+                needs_approval: needs,
+            });
         }
         Ok(())
     }
@@ -605,7 +734,11 @@ impl CfmlAgent {
     ) -> Result<Value<'a>> {
         let run_tools = match opt(opts, "tools") {
             Some(t) if convert::is_struct(t) => Some(t),
-            Some(_) => return Err(Error::expression("run()'s tools option is a struct of name = function")),
+            Some(_) => {
+                return Err(Error::expression(
+                    "run()'s tools option is a struct of name = function",
+                ))
+            }
             None => None,
         };
         // Build everything from the state, then let the lock go BEFORE the
@@ -616,7 +749,11 @@ impl CfmlAgent {
             let mut instances: HashMap<String, Value<'a>> = HashMap::new();
             for t in &st.tools {
                 let given = run_tools.and_then(|rt| {
-                    rt.keys().ok()?.into_iter().find(|k| k.eq_ignore_ascii_case(&t.spec.name)).map(|k| rt.key(k))
+                    rt.keys()
+                        .ok()?
+                        .into_iter()
+                        .find(|k| k.eq_ignore_ascii_case(&t.spec.name))
+                        .map(|k| rt.key(k))
                 });
                 let imp = match (given, &t.stored) {
                     (Some(f), _) => {
@@ -656,15 +793,27 @@ impl CfmlAgent {
                 input,
                 decisions,
                 tools: st.tools.iter().map(|t| t.spec.clone()).collect(),
-                needs_approval: st.tools.iter().filter(|t| t.needs_approval).map(|t| t.spec.name.clone()).collect(),
-                remote: st.mcp.iter().map(|m| m.clone() as Arc<dyn crate::agent::RemoteTools>).collect(),
+                needs_approval: st
+                    .tools
+                    .iter()
+                    .filter(|t| t.needs_approval)
+                    .map(|t| t.spec.name.clone())
+                    .collect(),
+                remote: st
+                    .mcp
+                    .iter()
+                    .map(|m| m.clone() as Arc<dyn crate::agent::RemoteTools>)
+                    .collect(),
                 tool_choice: st.tool_choice.clone(),
                 temperature: st.temperature,
                 max_tokens: st.max_tokens,
                 params: st.params.clone(),
                 options: st.options.clone(),
                 output: st.output.clone(),
-                max_turns: opt_u64(opts, "maxTurns")?.map(|n| n as u32).unwrap_or(st.max_turns).max(1),
+                max_turns: opt_u64(opts, "maxTurns")?
+                    .map(|n| n as u32)
+                    .unwrap_or(st.max_turns)
+                    .max(1),
                 stream: on_delta.is_some(),
                 return_at_max_turns: on_max.eq_ignore_ascii_case("return"),
                 json_mode_param: self.json_mode_param,
@@ -721,20 +870,36 @@ fn resume_input(
 ) -> Result<(Option<Msg>, HashMap<String, Decision>, bool, Option<String>)> {
     let mut decisions = HashMap::new();
     let mut approve_all = false;
-    let Some(v) = v else { return Ok((None, decisions, false, None)) };
+    let Some(v) = v else {
+        return Ok((None, decisions, false, None));
+    };
     if !convert::is_struct(v) {
         let s = v.to_string();
-        return Ok(((!s.is_empty()).then(|| Msg::user(s)), decisions, false, None));
+        return Ok((
+            (!s.is_empty()).then(|| Msg::user(s)),
+            decisions,
+            false,
+            None,
+        ));
     }
     let o = Some(v);
     let reason = opt_str(o, "reason").unwrap_or_else(|| "The user declined this tool call.".into());
     let ids = |key: &str| -> Result<(bool, Vec<String>)> {
         Ok(match opt(o, key) {
             None => (false, Vec::new()),
-            Some(x) if x.kind() == abi::ty::BOOL || matches!(x.to_string().to_ascii_lowercase().as_str(), "all" | "true") => {
+            Some(x)
+                if x.kind() == abi::ty::BOOL
+                    || matches!(x.to_string().to_ascii_lowercase().as_str(), "all" | "true") =>
+            {
                 (x.is_true(), Vec::new())
             }
-            Some(x) => (false, json_list(x)?.into_iter().filter_map(|s| s.as_str().map(str::to_string)).collect()),
+            Some(x) => (
+                false,
+                json_list(x)?
+                    .into_iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect(),
+            ),
         })
     };
     let (all, approved) = ids("approve")?;
@@ -751,7 +916,8 @@ fn resume_input(
             let mut m = Msg::user(c);
             if let Some(d) = opt(opts, "documents") {
                 for item in json_list(d)? {
-                    m.documents.push(doc_from_json(&item).map_err(Error::expression)?);
+                    m.documents
+                        .push(doc_from_json(&item).map_err(Error::expression)?);
                 }
             }
             Some(m)
@@ -765,7 +931,9 @@ impl NativeClass for CfmlAgent {
     const CLASS_NAME: &'static str = "AIAgent";
 
     fn new(_ctx: &Ctx, _args: &[Value]) -> Result<Self> {
-        Err(Error::new("create an agent with AI( … ).model( name ).agent(), not createObject()"))
+        Err(Error::new(
+            "create an agent with AI( … ).model( name ).agent(), not createObject()",
+        ))
     }
 
     fn method_params(method: &str) -> Option<&'static str> {
@@ -802,38 +970,53 @@ impl NativeClass for CfmlAgent {
                 Ok(ctx.this())
             }
             "temperature" => {
-                let v = num("temperature")?.as_f64().map_err(|_| Error::expression("temperature() takes a number"))?;
+                let v = num("temperature")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("temperature() takes a number"))?;
                 self.state().temperature = Some(v);
                 Ok(ctx.this())
             }
             "maxtokens" => {
-                let v = num("maxTokens")?.as_f64().map_err(|_| Error::expression("maxTokens() takes a number"))?;
+                let v = num("maxTokens")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("maxTokens() takes a number"))?;
                 self.state().max_tokens = Some(v.max(1.0) as u64);
                 Ok(ctx.this())
             }
             "maxturns" => {
-                let v = num("maxTurns")?.as_f64().map_err(|_| Error::expression("maxTurns() takes a number"))?;
+                let v = num("maxTurns")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("maxTurns() takes a number"))?;
                 self.state().max_turns = (v.max(1.0) as u32).min(1000);
                 Ok(ctx.this())
             }
             "timeout" => {
-                let v = num("timeout")?.as_f64().map_err(|_| Error::expression("timeout() takes milliseconds"))?;
+                let v = num("timeout")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("timeout() takes milliseconds"))?;
                 self.state().timeout_ms = v.max(1.0) as u64;
                 Ok(ctx.this())
             }
             "topp" => {
-                let v = num("topP")?.as_f64().map_err(|_| Error::expression("topP() takes a number"))?;
+                let v = num("topP")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("topP() takes a number"))?;
                 self.state().options.top_p = Some(v);
                 Ok(ctx.this())
             }
             "seed" => {
-                let v = num("seed")?.as_f64().map_err(|_| Error::expression("seed() takes a number"))?;
+                let v = num("seed")?
+                    .as_f64()
+                    .map_err(|_| Error::expression("seed() takes a number"))?;
                 self.state().options.seed = Some(v as u64);
                 Ok(ctx.this())
             }
             "stop" => {
                 let v = num("stop")?;
-                self.state().options.stop = json_list(v)?.into_iter().filter_map(|s| s.as_str().map(str::to_string)).collect();
+                self.state().options.stop = json_list(v)?
+                    .into_iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect();
                 Ok(ctx.this())
             }
             "reasoning" => {
@@ -842,14 +1025,20 @@ impl NativeClass for CfmlAgent {
             }
             "cache" => {
                 let mut st = self.state();
-                st.options.cache = Some(arg(args, 0).map(|v| v.to_string()).unwrap_or_else(|| "short".into()));
+                st.options.cache = Some(
+                    arg(args, 0)
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "short".into()),
+                );
                 if let Some(p) = arg(args, 1) {
                     st.options.cache_points = json_list(p)?;
                 }
                 Ok(ctx.this())
             }
             "option" => {
-                let name = arg(args, 0).map(|v| v.to_string()).filter(|s| !s.is_empty())
+                let name = arg(args, 0)
+                    .map(|v| v.to_string())
+                    .filter(|s| !s.is_empty())
                     .ok_or_else(|| Error::expression("option() needs a name"))?;
                 let value = match arg(args, 1) {
                     Some(v) => convert::to_json(v)?,
@@ -864,7 +1053,8 @@ impl NativeClass for CfmlAgent {
                 Ok(ctx.this())
             }
             "options" => {
-                let v = arg(args, 0).ok_or_else(|| Error::expression("options() needs a struct"))?;
+                let v =
+                    arg(args, 0).ok_or_else(|| Error::expression("options() needs a struct"))?;
                 match convert::to_json(v)? {
                     Json::Object(m) => self.state().params.extend(m),
                     _ => return Err(Error::expression("options() needs a struct")),
@@ -872,19 +1062,22 @@ impl NativeClass for CfmlAgent {
                 Ok(ctx.this())
             }
             "output" => {
-                let schema = arg(args, 0).ok_or_else(|| Error::expression("output() needs a JSON schema struct"))?;
+                let schema = arg(args, 0)
+                    .ok_or_else(|| Error::expression("output() needs a JSON schema struct"))?;
                 let schema = convert::to_json(schema)?;
                 if !schema.is_object() {
                     return Err(Error::expression("output() needs a JSON schema struct"));
                 }
-                let mode = OutputMode::parse(&arg(args, 1).map(|v| v.to_string()).unwrap_or_default())
-                    .map_err(Error::expression)?;
+                let mode =
+                    OutputMode::parse(&arg(args, 1).map(|v| v.to_string()).unwrap_or_default())
+                        .map_err(Error::expression)?;
                 self.state().output = Some(OutputSpec { schema, mode });
                 Ok(ctx.this())
             }
             "toolchoice" => {
                 let c = num("toolChoice")?;
-                self.state().tool_choice = Some(ToolChoice::parse(&convert::to_json(c)?).map_err(Error::expression)?);
+                self.state().tool_choice =
+                    Some(ToolChoice::parse(&convert::to_json(c)?).map_err(Error::expression)?);
                 Ok(ctx.this())
             }
             "tool" => {
@@ -896,7 +1089,9 @@ impl NativeClass for CfmlAgent {
                 Ok(ctx.this())
             }
             "mcp" => {
-                let url = arg(args, 0).map(|v| v.to_string()).filter(|s| !s.is_empty())
+                let url = arg(args, 0)
+                    .map(|v| v.to_string())
+                    .filter(|s| !s.is_empty())
                     .ok_or_else(|| Error::expression("mcp() needs the server's URL"))?;
                 let opts = struct_opts(arg(args, 1), "mcp() options")?;
                 let mut headers = Vec::new();
@@ -905,13 +1100,19 @@ impl NativeClass for CfmlAgent {
                         headers.push((k.to_string(), h.key(k).to_string()));
                     }
                 }
-                let server = McpServer::new(url, headers, opt_str(opts, "prefix"), opt_u64(opts, "timeout")?)
-                    .map_err(|e| e.to_cfml())?;
+                let server = McpServer::new(
+                    url,
+                    headers,
+                    opt_str(opts, "prefix"),
+                    opt_u64(opts, "timeout")?,
+                )
+                .map_err(|e| e.to_cfml())?;
                 self.state().mcp.push(Arc::new(server));
                 Ok(ctx.this())
             }
             "run" => {
-                let input = arg(args, 0).ok_or_else(|| Error::expression("run() needs an input"))?;
+                let input =
+                    arg(args, 0).ok_or_else(|| Error::expression("run() needs an input"))?;
                 let opts = struct_opts(arg(args, 1), "run() options")?;
                 let history = match opt(opts, "messages") {
                     Some(m) => bridge::messages_from_cfml(m)?,
@@ -921,22 +1122,35 @@ impl NativeClass for CfmlAgent {
                 self.execute(ctx, history, Some(msg), HashMap::new(), opts, None)
             }
             "stream" => {
-                let input = arg(args, 0).ok_or_else(|| Error::expression("stream() needs an input"))?;
-                let on_delta = arg(args, 1).filter(|f| convert::is_function(*f))
-                    .ok_or_else(|| Error::expression("stream() needs a function to receive each delta"))?;
+                let input =
+                    arg(args, 0).ok_or_else(|| Error::expression("stream() needs an input"))?;
+                let on_delta = arg(args, 1)
+                    .filter(|f| convert::is_function(*f))
+                    .ok_or_else(|| {
+                        Error::expression("stream() needs a function to receive each delta")
+                    })?;
                 let opts = struct_opts(arg(args, 2), "stream() options")?;
                 let history = match opt(opts, "messages") {
                     Some(m) => bridge::messages_from_cfml(m)?,
                     None => Vec::new(),
                 };
                 let msg = input_message(input, opts)?;
-                self.execute(ctx, history, Some(msg), HashMap::new(), opts, Some(on_delta))
+                self.execute(
+                    ctx,
+                    history,
+                    Some(msg),
+                    HashMap::new(),
+                    opts,
+                    Some(on_delta),
+                )
             }
             "resume" => {
-                let messages = arg(args, 0).ok_or_else(|| Error::expression("resume() needs the stored messages"))?;
+                let messages = arg(args, 0)
+                    .ok_or_else(|| Error::expression("resume() needs the stored messages"))?;
                 let history = bridge::messages_from_cfml(messages)?;
                 let opts = struct_opts(arg(args, 2), "resume() options")?;
-                let (input, mut decisions, approve_all, deny_all) = resume_input(arg(args, 1), opts)?;
+                let (input, mut decisions, approve_all, deny_all) =
+                    resume_input(arg(args, 1), opts)?;
                 // Blanket decisions cover the calls of the last assistant
                 // turn that a per-id decision did not.
                 if let Some(last) = history.iter().rev().find(|m| m.role == Role::Assistant) {
@@ -944,7 +1158,9 @@ impl NativeClass for CfmlAgent {
                         if approve_all {
                             decisions.entry(c.id.clone()).or_insert(Decision::Approve);
                         } else if let Some(reason) = &deny_all {
-                            decisions.entry(c.id.clone()).or_insert_with(|| Decision::Deny(reason.clone()));
+                            decisions
+                                .entry(c.id.clone())
+                                .or_insert_with(|| Decision::Deny(reason.clone()));
                         }
                     }
                 }

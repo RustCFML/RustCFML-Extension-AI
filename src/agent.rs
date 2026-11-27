@@ -44,7 +44,9 @@ impl OutputMode {
             "native" | "schema" | "json_schema" => Ok(OutputMode::Native),
             "tool" | "function" => Ok(OutputMode::Tool),
             "json" | "prompt" | "prompted" => Ok(OutputMode::Json),
-            other => Err(format!("unknown output mode [{other}] — expected auto, native, tool or json")),
+            other => Err(format!(
+                "unknown output mode [{other}] — expected auto, native, tool or json"
+            )),
         }
     }
 
@@ -170,13 +172,19 @@ pub async fn run(spec: RunSpec, events: Sender<Event>) {
 async fn call_cfml(events: &Sender<Event>, call: &ToolCall) -> Result<ToolOutcome, AiError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     events
-        .send(Event::Tool { call: call.clone(), reply: tx })
+        .send(Event::Tool {
+            call: call.clone(),
+            reply: tx,
+        })
         .map_err(|_| cancelled())?;
     rx.await.map_err(|_| cancelled())
 }
 
 fn cancelled() -> AiError {
-    AiError::new(ErrorKind::Cancelled, "the run was cancelled: its caller stopped waiting")
+    AiError::new(
+        ErrorKind::Cancelled,
+        "the run was cancelled: its caller stopped waiting",
+    )
 }
 
 /// Run one tool call, wherever its tool lives.
@@ -191,23 +199,34 @@ async fn dispatch(
     }
     if let Some(&i) = remote_index.get(&call.name) {
         let started = std::time::Instant::now();
-        return Ok(match spec.remote[i].call(&call.name, call.args.clone()).await {
-            Ok(o) => o,
-            Err(e) => ToolOutcome {
-                content: format!("Error: {}", e.message),
-                value: Json::String(e.message),
-                is_error: true,
-                ms: started.elapsed().as_millis() as u64,
+        return Ok(
+            match spec.remote[i].call(&call.name, call.args.clone()).await {
+                Ok(o) => o,
+                Err(e) => ToolOutcome {
+                    content: format!("Error: {}", e.message),
+                    value: Json::String(e.message),
+                    is_error: true,
+                    ms: started.elapsed().as_millis() as u64,
+                },
             },
-        });
+        );
     }
     let known: Vec<&str> = spec.tools.iter().map(|t| t.name.as_str()).collect();
     let msg = format!(
         "Error: there is no tool named [{}]. Available tools: {}.",
         call.name,
-        if known.is_empty() { "none".to_string() } else { known.join(", ") }
+        if known.is_empty() {
+            "none".to_string()
+        } else {
+            known.join(", ")
+        }
     );
-    Ok(ToolOutcome { content: msg.clone(), value: Json::String(msg), is_error: true, ms: 0 })
+    Ok(ToolOutcome {
+        content: msg.clone(),
+        value: Json::String(msg),
+        is_error: true,
+        ms: 0,
+    })
 }
 
 async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, AiError> {
@@ -221,7 +240,10 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
         }
     }
 
-    let mut out = RunOutcome { stop_reason: "complete", ..RunOutcome::default() };
+    let mut out = RunOutcome {
+        stop_reason: "complete",
+        ..RunOutcome::default()
+    };
     let mut messages = spec.history.clone();
 
     // Settle calls that were waiting for approval before anything else: a
@@ -257,7 +279,10 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
         messages.push(input);
     }
     if messages.is_empty() {
-        return Err(AiError::new(ErrorKind::Request, "nothing to send: give an input or messages"));
+        return Err(AiError::new(
+            ErrorKind::Request,
+            "nothing to send: give an input or messages",
+        ));
     }
 
     let mut mode = spec.output.as_ref().map(|o| o.mode);
@@ -265,9 +290,8 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
     let mut output_retried = false;
     let mut user_tools: Vec<ToolSpec> = spec.tools.clone();
     user_tools.extend(remote_specs.iter().cloned());
-    let output_tool = rig_core::structured_output::output_tool_name(|n| {
-        user_tools.iter().any(|t| t.name == n)
-    });
+    let output_tool =
+        rig_core::structured_output::output_tool_name(|n| user_tools.iter().any(|t| t.name == n));
 
     loop {
         if out.turns >= spec.max_turns {
@@ -287,7 +311,14 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
         }
         out.turns += 1;
 
-        let (req, effective) = build_request(&spec, &messages, &user_tools, mode, schema.as_ref(), &output_tool);
+        let (req, effective) = build_request(
+            &spec,
+            &messages,
+            &user_tools,
+            mode,
+            schema.as_ref(),
+            &output_tool,
+        );
         let turn = match send(&spec, events, req).await {
             Ok(t) => t,
             // A server that rejects a JSON-schema request (a 4xx that is not
@@ -336,9 +367,18 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
                 }
                 match problems {
                     None => {
-                        let ok = ToolOutcome { content: "ok".into(), value: Json::Null, is_error: false, ms: 0 };
+                        let ok = ToolOutcome {
+                            content: "ok".into(),
+                            value: Json::Null,
+                            is_error: false,
+                            ms: 0,
+                        };
                         record_message_only(&mut messages, call, &ok);
-                        out.text = if turn.text.is_empty() { call.args.to_string() } else { turn.text.clone() };
+                        out.text = if turn.text.is_empty() {
+                            call.args.to_string()
+                        } else {
+                            turn.text.clone()
+                        };
                         out.output = Some(call.args.clone());
                         out.messages = messages;
                         return Ok(out);
@@ -346,7 +386,10 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
                     Some(p) if !output_retried => {
                         output_retried = true;
                         let o = ToolOutcome {
-                            content: rig_core::structured_output::reprompt_schema_problems(&output_tool, &p),
+                            content: rig_core::structured_output::reprompt_schema_problems(
+                                &output_tool,
+                                &p,
+                            ),
                             value: Json::Null,
                             is_error: true,
                             ms: 0,
@@ -362,7 +405,11 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
         if !turn.tool_calls.is_empty() {
             // Calls that need approval stop the run before anything runs, so
             // the decision covers the whole turn.
-            if turn.tool_calls.iter().any(|c| spec.needs_approval.contains(&c.name)) {
+            if turn
+                .tool_calls
+                .iter()
+                .any(|c| spec.needs_approval.contains(&c.name))
+            {
                 out.stop_reason = "approval";
                 out.pending = turn.tool_calls.clone();
                 out.text = turn.text.clone();
@@ -390,10 +437,15 @@ async fn run_inner(spec: RunSpec, events: &Sender<Event>) -> Result<RunOutcome, 
                     }
                 }
                 if output_retried {
-                    return Err(output_error("the model answered in text instead of calling the output tool", &turn.text));
+                    return Err(output_error(
+                        "the model answered in text instead of calling the output tool",
+                        &turn.text,
+                    ));
                 }
                 output_retried = true;
-                messages.push(Msg::user(rig_core::structured_output::reprompt_text_answer(&output_tool)));
+                messages.push(Msg::user(
+                    rig_core::structured_output::reprompt_text_answer(&output_tool),
+                ));
                 continue;
             }
             Some(_) => {
@@ -483,7 +535,10 @@ fn build_request(
     let mut params = spec.params.clone();
     let append = |system: &mut Option<String>, extra: String| {
         *system = Some(match system.take() {
-            Some(s) if !s.is_empty() => format!("{s}{}{extra}", rig_core::structured_output::AUGMENTATION_SEPARATOR),
+            Some(s) if !s.is_empty() => format!(
+                "{s}{}{extra}",
+                rig_core::structured_output::AUGMENTATION_SEPARATOR
+            ),
             _ => extra,
         });
     };
@@ -496,7 +551,10 @@ fn build_request(
                     description: rig_core::structured_output::OUTPUT_TOOL_DESCRIPTION.to_string(),
                     parameters: schema.clone(),
                 });
-                append(&mut system, rig_core::structured_output::output_tool_augmentation(output_tool));
+                append(
+                    &mut system,
+                    rig_core::structured_output::output_tool_augmentation(output_tool),
+                );
                 if tool_choice.is_none() {
                     tool_choice = Some(if user_tools.is_empty() {
                         ToolChoice::Specific(vec![output_tool.to_string()])
@@ -506,7 +564,10 @@ fn build_request(
                 }
             }
             OutputMode::Json => {
-                append(&mut system, rig_core::structured_output::prompted_augmentation(&schema.to_string()));
+                append(
+                    &mut system,
+                    rig_core::structured_output::prompted_augmentation(&schema.to_string()),
+                );
                 // JSON mode is an OpenAI-family body field; Anthropic and
                 // Gemini reject it, and get the prompt alone.
                 if spec.json_mode_param {
@@ -542,5 +603,215 @@ async fn send(spec: &RunSpec, events: &Sender<Event>, req: ChatRequest) -> Resul
         spec.chat.stream(req, sink).await
     } else {
         spec.chat.complete(req).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use crate::types::Usage;
+
+    /// A backend that answers from a script, and records each request.
+    struct Scripted {
+        turns: Mutex<Vec<Result<Turn, AiError>>>,
+        seen: Arc<Mutex<Vec<ChatRequest>>>,
+    }
+
+    impl ChatBackend for Scripted {
+        fn complete(&self, req: ChatRequest) -> BoxFut<Turn> {
+            self.seen.lock().unwrap().push(req);
+            let next = {
+                let mut t = self.turns.lock().unwrap();
+                if t.len() > 1 {
+                    t.remove(0)
+                } else {
+                    t[0].clone()
+                }
+            };
+            Box::pin(async move { next })
+        }
+        fn stream(&self, req: ChatRequest, _sink: DeltaSink) -> BoxFut<Turn> {
+            self.complete(req)
+        }
+    }
+
+    fn text(t: &str) -> Result<Turn, AiError> {
+        Ok(Turn {
+            text: t.into(),
+            usage: Usage {
+                input: 10,
+                output: 5,
+                total: 15,
+                ..Usage::default()
+            },
+            finish_reason: "stop".into(),
+            ..Turn::default()
+        })
+    }
+
+    fn call(name: &str, args: Json) -> Result<Turn, AiError> {
+        Ok(Turn {
+            tool_calls: vec![ToolCall {
+                id: format!("c-{name}"),
+                name: name.into(),
+                args,
+            }],
+            usage: Usage {
+                input: 10,
+                output: 5,
+                total: 15,
+                ..Usage::default()
+            },
+            finish_reason: "tool_calls".into(),
+            ..Turn::default()
+        })
+    }
+
+    fn spec(script: Vec<Result<Turn, AiError>>) -> (RunSpec, Arc<Mutex<Vec<ChatRequest>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let chat = Arc::new(Scripted {
+            turns: Mutex::new(script),
+            seen: seen.clone(),
+        });
+        (
+            RunSpec {
+                chat,
+                system: None,
+                history: Vec::new(),
+                input: Some(Msg::user("go")),
+                decisions: HashMap::new(),
+                tools: vec![ToolSpec {
+                    name: "t".into(),
+                    description: "".into(),
+                    parameters: serde_json::json!({}),
+                }],
+                needs_approval: Vec::new(),
+                remote: Vec::new(),
+                tool_choice: None,
+                temperature: None,
+                max_tokens: None,
+                params: Map::new(),
+                options: GenOptions::default(),
+                output: None,
+                max_turns: 10,
+                stream: false,
+                return_at_max_turns: false,
+                json_mode_param: true,
+            },
+            seen,
+        )
+    }
+
+    /// Run the loop, answering every CFML tool call with "ok" from this
+    /// thread, as the bridge would.
+    fn drive(spec: RunSpec) -> Result<RunOutcome, AiError> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::runtime::handle().unwrap().spawn(run(spec, tx));
+        loop {
+            match rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the loop answered")
+            {
+                Event::Tool { reply, .. } => {
+                    let _ = reply.send(ToolOutcome {
+                        content: "ok".into(),
+                        value: Json::from("ok"),
+                        is_error: false,
+                        ms: 0,
+                    });
+                }
+                Event::Delta(_) => {}
+                Event::Done(r) => return *r,
+            }
+        }
+    }
+
+    #[test]
+    fn the_turn_cap_is_an_error_unless_asked_to_return() {
+        let (mut s, _) = spec(vec![call("t", serde_json::json!({}))]);
+        s.max_turns = 3;
+        assert_eq!(drive(s).unwrap_err().kind, ErrorKind::MaxTurns);
+        let (mut s, _) = spec(vec![call("t", serde_json::json!({}))]);
+        s.max_turns = 3;
+        s.return_at_max_turns = true;
+        let o = drive(s).unwrap();
+        assert_eq!(
+            (o.stop_reason, o.turns, o.tool_calls.len()),
+            ("maxTurns", 3, 3)
+        );
+    }
+
+    #[test]
+    fn usage_is_summed_across_turns() {
+        let (s, _) = spec(vec![call("t", serde_json::json!({})), text("done")]);
+        let o = drive(s).unwrap();
+        assert_eq!((o.usage.input, o.usage.output, o.usage.total), (20, 10, 30));
+        assert_eq!(o.text, "done");
+    }
+
+    #[test]
+    fn auto_output_falls_back_to_the_tool_when_a_schema_is_refused() {
+        let refused = Err(
+            AiError::new(ErrorKind::Provider, "HTTP 400: no json_schema").with_status(Some(400)),
+        );
+        let answer = call("final_result", serde_json::json!({ "a": 1 }));
+        let (mut s, seen) = spec(vec![refused, answer]);
+        s.tools.clear();
+        s.output = Some(OutputSpec {
+            schema: serde_json::json!({ "type": "object" }),
+            mode: OutputMode::Auto,
+        });
+        let o = drive(s).unwrap();
+        assert_eq!(o.output, Some(serde_json::json!({ "a": 1 })));
+        assert_eq!(o.output_mode, Some("tool"));
+        assert_eq!(o.turns, 1, "the refused attempt is not a turn");
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].output_schema.is_some());
+        assert!(seen[1].output_schema.is_none());
+        assert!(seen[1].tools.iter().any(|t| t.name == "final_result"));
+    }
+
+    #[test]
+    fn auth_failures_do_not_trigger_the_output_fallback() {
+        let denied = Err(AiError::new(ErrorKind::Auth, "HTTP 401").with_status(Some(401)));
+        let (mut s, _) = spec(vec![denied]);
+        s.output = Some(OutputSpec {
+            schema: serde_json::json!({ "type": "object" }),
+            mode: OutputMode::Auto,
+        });
+        assert_eq!(drive(s).unwrap_err().kind, ErrorKind::Auth);
+    }
+
+    #[test]
+    fn an_approval_tool_stops_the_run_with_the_call_unanswered() {
+        let (mut s, _) = spec(vec![call("t", serde_json::json!({ "n": 1 }))]);
+        s.needs_approval = vec!["t".into()];
+        let o = drive(s).unwrap();
+        assert_eq!(o.stop_reason, "approval");
+        assert_eq!(o.pending[0].name, "t");
+        assert_eq!(o.messages.last().unwrap().role, Role::Assistant);
+        assert!(o.tool_calls.is_empty(), "nothing ran");
+    }
+
+    #[test]
+    fn an_unanswered_call_in_resumed_history_is_settled_before_the_next_turn() {
+        let mut a = Msg::new(Role::Assistant, "");
+        a.tool_calls.push(ToolCall {
+            id: "x".into(),
+            name: "t".into(),
+            args: serde_json::json!({}),
+        });
+        let (mut s, seen) = spec(vec![text("after")]);
+        s.history = vec![Msg::user("start"), a];
+        s.input = None;
+        s.decisions.insert("x".into(), Decision::Deny("no".into()));
+        let o = drive(s).unwrap();
+        assert_eq!(o.text, "after");
+        let sent = &seen.lock().unwrap()[0].messages;
+        assert_eq!(sent.last().unwrap().role, Role::Tool);
+        assert!(sent.last().unwrap().is_error);
     }
 }

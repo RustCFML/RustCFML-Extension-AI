@@ -29,7 +29,9 @@ pub struct ComponentTool {
 }
 
 fn get<'a>(o: &'a Map<String, Json>, key: &str) -> Option<&'a Json> {
-    o.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+    o.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v)
 }
 
 fn text(v: Option<&Json>) -> Option<String> {
@@ -89,7 +91,9 @@ pub fn tools_from_metadata(meta: &Json) -> Result<Vec<ComponentTool>, String> {
 }
 
 fn function_tool(f: &Map<String, Json>) -> Result<Option<ComponentTool>, String> {
-    let Some(tool) = get(f, "tool") else { return Ok(None) };
+    let Some(tool) = get(f, "tool") else {
+        return Ok(None);
+    };
     let tool_text = match tool {
         Json::Bool(false) => return Ok(None),
         Json::String(s) if matches!(s.to_ascii_lowercase().as_str(), "false" | "no" | "0") => {
@@ -98,7 +102,9 @@ fn function_tool(f: &Map<String, Json>) -> Result<Option<ComponentTool>, String>
         other => text(Some(other)).unwrap_or_default(),
     };
     let name = text(get(f, "name")).ok_or("a function in the metadata has no name")?;
-    let access = text(get(f, "access")).unwrap_or_else(|| "public".into()).to_ascii_lowercase();
+    let access = text(get(f, "access"))
+        .unwrap_or_else(|| "public".into())
+        .to_ascii_lowercase();
     if access != "public" && access != "remote" {
         return Err(format!(
             "function [{name}] is marked as a tool but is {access}; a tool must be public"
@@ -116,7 +122,9 @@ fn function_tool(f: &Map<String, Json>) -> Result<Option<ComponentTool>, String>
     if let Some(Json::Array(params)) = get(f, "parameters") {
         for p in params {
             let Some(p) = p.as_object() else { continue };
-            let Some(pname) = text(get(p, "name")) else { continue };
+            let Some(pname) = text(get(p, "name")) else {
+                continue;
+            };
             let mut schema = json_type(&text(get(p, "type")).unwrap_or_default());
             let desc = text(get(p, "hint"))
                 .or_else(|| text(get(p, "description")))
@@ -182,7 +190,10 @@ mod tests {
         let w = &tools[0].spec;
         assert_eq!(w.description, "Get the current weather for a city.");
         assert_eq!(w.parameters["required"], json!(["city"]));
-        assert_eq!(w.parameters["properties"]["city"]["description"], "The city name");
+        assert_eq!(
+            w.parameters["properties"]["city"]["description"],
+            "The city name"
+        );
         assert_eq!(w.parameters["properties"]["days"]["type"], "number");
     }
 
@@ -190,7 +201,10 @@ mod tests {
     fn the_annotation_text_is_the_description_and_a_child_overrides_its_parent() {
         let tools = tools_from_metadata(&meta()).unwrap();
         assert_eq!(tools[1].spec.description, "Look up a stock price");
-        assert_eq!(tools[1].spec.parameters["properties"]["ticker"]["description"], "Symbol");
+        assert_eq!(
+            tools[1].spec.parameters["properties"]["ticker"]["description"],
+            "Symbol"
+        );
     }
 
     #[test]

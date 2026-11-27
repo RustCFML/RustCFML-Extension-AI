@@ -48,7 +48,12 @@ fn rig_version<'a>(ctx: &'a Ctx, _args: &[Value<'a>]) -> Result<Value<'a>> {
 fn is_ai_object<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
     let is = args
         .first()
-        .map(|v| matches!(v.native_class_name().unwrap_or(""), "AI" | "AIModel" | "AIAgent"))
+        .map(|v| {
+            matches!(
+                v.native_class_name().unwrap_or(""),
+                "AI" | "AIModel" | "AIAgent"
+            )
+        })
         .unwrap_or(false);
     Ok(ctx.bool(is))
 }
@@ -87,6 +92,9 @@ mod version_tests {
     fn rig_version_matches_the_pinned_crate() {
         let manifest = include_str!("../Cargo.toml");
         let pin = format!("rig-core    = {{ version = \"={}\"", super::RIG_VERSION);
-        assert!(manifest.contains(&pin), "RIG_VERSION does not match the rig-core pin in Cargo.toml");
+        assert!(
+            manifest.contains(&pin),
+            "RIG_VERSION does not match the rig-core pin in Cargo.toml"
+        );
     }
 }

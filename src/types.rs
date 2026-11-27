@@ -127,9 +127,7 @@ impl Msg {
                 Json::Array(
                     self.tool_calls
                         .iter()
-                        .map(|c| {
-                            serde_json::json!({ "id": c.id, "name": c.name, "args": c.args })
-                        })
+                        .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "args": c.args }))
                         .collect(),
                 ),
             );
@@ -220,9 +218,9 @@ impl Msg {
             Some(Json::Array(parts)) => parts
                 .iter()
                 .filter_map(|p| {
-                    p.as_str().map(str::to_string).or_else(|| {
-                        p.get("text").and_then(|t| t.as_str()).map(str::to_string)
-                    })
+                    p.as_str()
+                        .map(str::to_string)
+                        .or_else(|| p.get("text").and_then(|t| t.as_str()).map(str::to_string))
                 })
                 .collect::<Vec<_>>()
                 .join(""),
@@ -252,7 +250,11 @@ impl Msg {
                     })
                     .unwrap_or(Json::Object(Map::new()));
                 msg.tool_calls.push(ToolCall {
-                    id: c.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string(),
+                    id: c
+                        .get("id")
+                        .and_then(|i| i.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
                     name,
                     args,
                 });
@@ -281,7 +283,10 @@ impl Msg {
 
 pub fn doc_from_json(d: &Json) -> Result<Doc, String> {
     match d {
-        Json::String(t) => Ok(Doc { text: t.clone(), ..Doc::default() }),
+        Json::String(t) => Ok(Doc {
+            text: t.clone(),
+            ..Doc::default()
+        }),
         Json::Object(o) => {
             let get = |k: &str| {
                 o.iter()
@@ -300,7 +305,9 @@ pub fn doc_from_json(d: &Json) -> Result<Doc, String> {
                     .map(|v| match v {
                         Json::Bool(b) => *b,
                         Json::String(s) => s.eq_ignore_ascii_case("true") || s == "yes",
-                        Json::Object(o) => o.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true),
+                        Json::Object(o) => {
+                            o.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true)
+                        }
                         _ => false,
                     })
                     .unwrap_or(false),
@@ -312,7 +319,11 @@ pub fn doc_from_json(d: &Json) -> Result<Doc, String> {
 
 pub fn img_from_json(i: &Json) -> Result<Img, String> {
     match i {
-        Json::String(u) => Ok(Img { url: Some(u.clone()), data: None, media_type: None }),
+        Json::String(u) => Ok(Img {
+            url: Some(u.clone()),
+            data: None,
+            media_type: None,
+        }),
         Json::Object(o) => {
             let get = |k: &str| {
                 o.iter()
@@ -320,7 +331,11 @@ pub fn img_from_json(i: &Json) -> Result<Img, String> {
                     .and_then(|(_, v)| v.as_str())
                     .map(str::to_string)
             };
-            let img = Img { url: get("url"), data: get("data"), media_type: get("mediaType") };
+            let img = Img {
+                url: get("url"),
+                data: get("data"),
+                media_type: get("mediaType"),
+            };
             if img.url.is_none() && img.data.is_none() {
                 return Err("an image needs a url or base64 data".into());
             }
@@ -357,7 +372,10 @@ impl ToolChoice {
                 _ => Ok(ToolChoice::Specific(vec![s.clone()])),
             },
             Json::Array(names) => Ok(ToolChoice::Specific(
-                names.iter().filter_map(|n| n.as_str().map(str::to_string)).collect(),
+                names
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect(),
             )),
             _ => Err("toolChoice is auto, none, required, a tool name or an array of names".into()),
         }
@@ -520,7 +538,11 @@ pub struct AiError {
 
 impl AiError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> AiError {
-        AiError { kind, message: message.into(), status: None }
+        AiError {
+            kind,
+            message: message.into(),
+            status: None,
+        }
     }
 
     pub fn with_status(mut self, status: Option<u16>) -> AiError {
@@ -585,8 +607,19 @@ mod tests {
 
     #[test]
     fn usage_sums_and_keeps_cost_only_when_reported() {
-        let mut u = Usage { input: 10, output: 5, total: 15, ..Usage::default() };
-        u.add(&Usage { input: 1, output: 2, total: 3, cost: Some(0.5), ..Usage::default() });
+        let mut u = Usage {
+            input: 10,
+            output: 5,
+            total: 15,
+            ..Usage::default()
+        };
+        u.add(&Usage {
+            input: 1,
+            output: 2,
+            total: 3,
+            cost: Some(0.5),
+            ..Usage::default()
+        });
         assert_eq!((u.input, u.output, u.total, u.cost), (11, 7, 18, Some(0.5)));
     }
 }

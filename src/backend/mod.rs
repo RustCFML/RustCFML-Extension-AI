@@ -35,8 +35,11 @@ pub trait EmbedBackend: Send + Sync {
 /// A configured provider: credentials, base URL, transport.
 pub trait Provider: Send + Sync {
     fn chat(&self, model: &str) -> Result<Arc<dyn ChatBackend>, AiError>;
-    fn embedder(&self, model: &str, dimensions: Option<usize>)
-        -> Result<Arc<dyn EmbedBackend>, AiError>;
+    fn embedder(
+        &self,
+        model: &str,
+        dimensions: Option<usize>,
+    ) -> Result<Arc<dyn EmbedBackend>, AiError>;
     /// The model ids the provider lists.
     fn models(&self) -> BoxFut<Vec<String>>;
     fn info(&self) -> &ProviderInfo;

@@ -1,2 +1,6 @@
+# rig-core 0.47 needs Rust >= 1.97.1. Pinned rather than "stable" so a build
+# on a machine whose stable is older fails here, by name, rather than deep in
+# a dependency.
 [toolchain]
 channel = "1.100.0"
+components = ["rustfmt", "clippy"]
