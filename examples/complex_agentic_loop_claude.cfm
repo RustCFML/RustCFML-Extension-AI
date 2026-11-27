@@ -4,6 +4,8 @@
  * a think tool, over many turns.
  * Mirrors Rig's examples/complex_agentic_loop_claude (Claude there; the
  * configured provider here). The knowledge base is the in-memory index.
+ * The orchestrator's deadline covers its sub-agents' runs too, so it is
+ * eight times RIG_TIMEOUT.
  */
 include "_provider.cfm";
 
@@ -39,6 +41,7 @@ orchestrator = model.agent()
 		& "a research agent, a data analysis agent, a think tool, and a recommendation agent. Work through them: retrieve from the "
 		& "knowledge base, research, analyze, think, then recommend. Be concise." )
 	.maxTurns( 15 )
+	.timeout( val( envOr( "RIG_TIMEOUT", 120000 ) ) * 8 )
 	.tool( "think", "Use the tool to think about something. It will not obtain new information or change the database, but just append the thought to the log. Use it when complex reasoning or some cache memory is needed.",
 		{ type = "object", properties = { thought = { type = "string", description = "A thought to think about." } }, required = [ "thought" ] },
 		function( thought ) { return arguments.thought; } )

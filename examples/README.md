@@ -78,8 +78,8 @@ the terminal with `readline()`; an empty line or the end of input quits.
 ## Testing them
 
 ```sh
-./tests/examples.sh           # build, install, then run every example
-NOBUILD=1 ./tests/examples.sh rag chain
+./tests/examples.sh            # build, install, then run every example
+./tests/examples.sh rag chain  # or only these
 ```
 
 `tests/examples.sh` runs each example against `tests/fake_provider.py`
@@ -95,6 +95,58 @@ services; `RIG_VECTOR_DATASOURCE=mysql://…` includes the first.
 
 The fake shows that each example runs its whole path through the extension;
 it says nothing about how a real model answers.
+
+## Live run
+
+On 2026-11-27 the examples that chat were run against one live
+OpenAI-compatible server: vLLM serving a Qwen 27B model (it reports its
+reasoning separately), through `RIG_BASE_URL` and `RIG_MODEL`, with no key.
+That server has no embeddings endpoint, so the examples that embed used the
+fake provider's embeddings beside the live chat model, and those that only
+embed were not run live.
+
+- **Run live, chat and tools on vLLM (42), all completed:** `agent`,
+  `agent_autonomous` (reached 2021 in 80 steps), `agent_evaluator_optimizer`,
+  `agent_orchestrator`, `agent_parallelization`, `agent_prompt_chaining`,
+  `agent_routing`, `agent_run_stepping`, `agent_stream_chat`,
+  `agent_tool_call_streaming`, `agent_with_agent_tool`,
+  `agent_with_approval_policy`, `agent_with_context`,
+  `agent_with_default_max_turns`, `agent_with_durable_approval`,
+  `agent_with_human_in_the_loop`, `agent_with_loaders`, `agent_with_memory`,
+  `agent_with_retry_hook` (the hook fired and the retry answered `ACCEPTED`),
+  `agent_with_tools`, `debate`, `extractor`, `force_tool_first_turn` (run 1
+  hit the turn cap, as it should), `http_middleware`, `litellm` (vLLM as the
+  gateway), `manual_tool_calls`, `multi_agent`, `multi_extract`,
+  `multi_turn_agent`, `openai_agent_completions_api_otel` (`AI( "openai",
+  { api = "chat" } )` pointed at vLLM), `openai_streaming_per_call_usage`,
+  `reasoning_loop` (six steps, six tool calls, 200), `request_hook`,
+  `retry_transient_failures` (nothing failed, so nothing was retried),
+  `rmcp` (the fake's MCP server), `sentiment_classifier`,
+  `tool_result_outcomes` (both modes), `persistent_chat`,
+  `raw_response_hook` (vLLM's `system_fingerprint` on both surfaces),
+  `retry_on_truncation` (the cap grew from 8 until the reply fitted),
+  `run_budget`, `runtime_model_routing`.
+- **Live chat with the fake's embeddings (6), all completed:** `chain`,
+  `rag`, `rag_dynamic_tools`, `calculator_chatbot`, `pdf_agent`,
+  `complex_agentic_loop_claude` (about nine minutes on this server: it used
+  the knowledge base, all three sub-agents and the think tool; the first
+  attempt ran past a 10-minute deadline, which is why the orchestrator's is
+  now eight times one run's).
+- **Not run live (13):** the six `gemini_*` examples (no Gemini key),
+  `transcription` (the server has no audio endpoints), `vector_search`,
+  `vector_search_cohere` and `custom_vector_store` (embeddings only; the last
+  was also run against a MariaDB 11.8 with the fake's embeddings),
+  `agent_with_echochambers`, `typesafeai_chat` and `typesafeai_triage` (no
+  keys for those services).
+
+What the live run changed: `runtime_model_routing` needed real models to be
+steered (Rig's scripted ones always search, then always write), and the
+first pass caught `rag` and `pdf_agent` running on a stale build, which is
+why `tests/examples.sh` now always builds first. Answers vary from run to
+run, as a model's do: in the first pass the adder in
+`agent_prompt_chaining` returned 1 for 1 (1001 in the second), and in
+`agent_with_approval_policy` the model sometimes skips the lookup and goes
+straight to the transfer, which the policy denies.
 
 ## The examples
 

@@ -343,7 +343,7 @@ ends the round. A handler that throws ends the run with its error.
 | event | when, and what it sees | actions |
 |---|---|---|
 | `start` | before the first model call: `input`, `messages` | `input` (rewrite), `stop` |
-| `request` | before each model call: `turn`, `messages`, `instructions`, `toolChoice`, `tools`, `usage` so far | for this call only: `instructions`, `temperature`, `maxTokens`, `toolChoice`, `tools` (narrow to these names), `params`, `documents` (context, added to the last user message), `messages`, `model` (a name on the same provider, or an `AIModel`); `stop` |
+| `request` | before each model call: `turn`, `messages`, `instructions`, `toolChoice`, `tools`, `usage` so far | for this call only: `instructions`, `temperature`, `maxTokens`, `toolChoice`, `tools` (narrow to these names; with none at all, Rig writes earlier tool calls into the history as text, which a model may imitate), `params`, `documents` (context, added to the last user message), `messages`, `model` (a name on the same provider, or an `AIModel`); `stop` |
 | `response` | after each model call: `turn`, `text`, `toolCalls`, `usage` (this call's), `finishReason`, `reasoning`, `model`, `maxTokens`, `raw`, `ms` | `retry` (a string: keep the reply and send it as feedback; `true`: discard and ask again; only for a turn without tool calls, and it uses a turn), `stop` |
 | `toolCall` | before each call runs, every call of the turn first: `turn`, `id`, `name`, `args`, `resumed` | `deny` (or `skip`): answer with this reason, as an error; `result`: answer with this, as a success; `args`: run with these; `approve`: run a gated call now; `pause`: wait for a person (`stopReason = "approval"`); `stop` |
 | `toolResult` | after each call: `turn`, `id`, `name`, `args`, `result`, `isError`, `ms` | `result` (what the model sees), `isError`, `stop` |
@@ -576,15 +576,22 @@ Every failure is a catchable CFML error with a type:
 
 ## Notes and limits
 
-- **Tested against a fake provider, not live models.** `tests/run.sh` runs
+- **Tested mostly against a fake provider.** `tests/run.sh` runs
   everything against `tests/fake_provider.py`, which speaks OpenAI Chat
   Completions and embeddings, Anthropic Messages, Gemini GenerateContent and
-  embeddings, and MCP. `tests/live.cfm` runs against OpenAI, Anthropic and
-  Ollama when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OLLAMA_BASE_URL` are
-  set, and is skipped otherwise.
+  embeddings, OpenAI's and Gemini's media endpoints, and MCP;
+  `tests/examples.sh` runs every example against it. `tests/live.cfm` runs
+  against OpenAI, Anthropic and Ollama when `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` or `OLLAMA_BASE_URL` are set, and is skipped
+  otherwise. The chat, tool and agent examples have also been run against
+  one live OpenAI-compatible server (vLLM); see
+  [examples/README.md](examples/README.md#live-run) for what that covered.
 - **Not covered by the suite:** OpenAI's Responses API (the default for
   `AI( "openai" )`; `api = "chat"` uses Chat Completions), images in
-  messages, and the `reasoning`/`cache` options against a real provider.
+  messages, and the `reasoning`/`cache` options against a real provider;
+  nor transcription, image or speech generation, or `files`, against any
+  real provider (they are tested against the fake's OpenAI and Gemini
+  shapes).
   They go through Rig's own wires and are expected to work, but have not
   been run.
 - Rig's Bedrock, Vertex AI and local-model companion crates are not
@@ -597,8 +604,6 @@ Every failure is a catchable CFML error with a type:
   once (in `onApplicationStart`) rather than per request.
 - `onDelta` receives answer text only; reasoning and tool-argument fragments
   go to the `reasoningDelta` and `toolCallDelta` hooks.
-- Not covered against live providers: transcription, image and speech
-  generation (tested against the fake provider's OpenAI and Gemini shapes).
 - A tool that throws is caught by a small CFML component shipped in the
   extension (`rig.Invoker`), because the engine currently raises an error
   from CFML that an extension called even after the extension has handled
