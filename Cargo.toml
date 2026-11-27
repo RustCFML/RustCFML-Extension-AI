@@ -23,7 +23,7 @@ rustcfml-module = { path = "../RustCFML/crates/rustcfml-module" }
 # Default features are off on purpose: rig-core's `rustls` feature turns on
 # reqwest's `rustls`, which links aws-lc (a large C build and a second set of
 # notices). We bring our own reqwest below with rustls on ring instead.
-rig-core    = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+rig-core    = { version = "=0.47.1", default-features = false, features = ["reqwest", "pdf"] }
 rig-reqwest = { version = "=0.47.1", default-features = false }
 # MCP client: Rig's rmcp bridge, plus rmcp's streamable-HTTP transport. rmcp
 # shares our reqwest 0.13, so its TLS is the same ring-backed rustls.

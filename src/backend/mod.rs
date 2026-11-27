@@ -11,20 +11,27 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::types::{AiError, ChatRequest, Embedded, Turn};
+use crate::types::{
+    AiError, ChatRequest, Embedded, ImageRequest, LoadedFile, Media, SpeechRequest, StreamPiece,
+    TranscribeRequest, Transcript, Turn,
+};
 
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = Result<T, AiError>> + Send + 'static>>;
 
-/// Receives each text fragment of a streamed reply as it arrives.
-pub type DeltaSink = Box<dyn FnMut(&str) + Send>;
+/// Receives each piece of a streamed reply as it arrives, and answers whether
+/// the stream should go on. Async, so a piece can wait for the CFML thread
+/// (a hook deciding to stop a tool call) without blocking the service thread.
+pub type StreamSink =
+    Box<dyn FnMut(StreamPiece) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send>;
 
 /// A chat model on a provider.
 pub trait ChatBackend: Send + Sync {
     /// One request, one whole reply.
     fn complete(&self, req: ChatRequest) -> BoxFut<Turn>;
-    /// One request, the reply's text handed to `sink` as it arrives, then the
-    /// whole reply.
-    fn stream(&self, req: ChatRequest, sink: DeltaSink) -> BoxFut<Turn>;
+    /// One request, each piece handed to `sink` as it arrives, then the whole
+    /// reply. A sink that answers `false` ends the stream with
+    /// `ErrorKind::Stopped`.
+    fn stream(&self, req: ChatRequest, sink: StreamSink) -> BoxFut<Turn>;
 }
 
 /// An embedding model on a provider.
@@ -43,6 +50,18 @@ pub trait Provider: Send + Sync {
     /// The model ids the provider lists.
     fn models(&self) -> BoxFut<Vec<String>>;
     fn info(&self) -> &ProviderInfo;
+    /// Speech to text.
+    fn transcribe(&self, model: &str, req: TranscribeRequest) -> BoxFut<Transcript>;
+    /// Text (and optional reference images) to an image.
+    fn generate_image(&self, model: &str, req: ImageRequest) -> BoxFut<Media>;
+    /// Text to speech.
+    fn speak(&self, model: &str, req: SpeechRequest) -> BoxFut<Media>;
+}
+
+/// Read files for a model's context: text files as they are, PDFs as their
+/// extracted text and pages. `pattern` is a path or a glob.
+pub fn load_files(pattern: &str, ignore_errors: bool) -> Result<Vec<LoadedFile>, AiError> {
+    rig::load_files(pattern, ignore_errors)
 }
 
 /// The wire grammar a provider speaks.

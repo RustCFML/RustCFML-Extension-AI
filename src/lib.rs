@@ -15,7 +15,7 @@ mod runtime;
 mod schema;
 mod types;
 
-use rustcfml_module::{abi, module, Ctx, Result, Value};
+use rustcfml_module::{abi, module, Ctx, Error, Result, Value};
 
 /// The Rig release this build wraps. Kept in step with Cargo.toml by a test.
 pub const RIG_VERSION: &str = "0.47.1";
@@ -41,6 +41,46 @@ fn rig_version<'a>(ctx: &'a Ctx, _args: &[Value<'a>]) -> Result<Value<'a>> {
     }
     out.put("vendors", vendors)?;
     out.put("mcp", ctx.bool(true))?;
+    let hooks = ctx.array();
+    for h in objects::HOOK_EVENTS {
+        hooks.push(ctx.string(h))?;
+    }
+    out.put("hooks", hooks)?;
+    Ok(out)
+}
+
+/// `rigLoad( pathOrGlob [, { ignoreErrors } ] )` — files for a model's
+/// context, through Rig's loaders: `[ { path, name, text, pages } ]`, with a
+/// PDF's text extracted page by page (the engine's `pdfRead()` renders pages
+/// but has no text). Relative paths resolve against the process's working
+/// directory, so pass `expandPath()` from a web request.
+fn rig_load<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
+    let pattern = convert::arg(args, 0)
+        .map(|v| v.to_string())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            Error::expression("rigLoad() needs a path or a glob, e.g. expandPath( \"docs/*.pdf\" )")
+        })?;
+    let opts = convert::arg(args, 1).filter(|v| convert::is_struct(*v));
+    let ignore = convert::opt_bool(opts, "ignoreErrors").unwrap_or(false);
+    let files = backend::load_files(&pattern, ignore).map_err(|e| e.to_cfml())?;
+    let out = ctx.array_with_capacity(files.len());
+    for f in files {
+        let s = ctx.strukt();
+        let name = std::path::Path::new(&f.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        s.put("path", ctx.string(&f.path))?;
+        s.put("name", ctx.string(name))?;
+        s.put("text", ctx.string(&f.text))?;
+        let pages = ctx.array_with_capacity(f.pages.len());
+        for p in &f.pages {
+            pages.push(ctx.string(p))?;
+        }
+        s.put("pages", pages)?;
+        out.push(s)?;
+    }
     Ok(out)
 }
 
@@ -72,6 +112,7 @@ module! {
         "AI"          => ai,
         "rigVersion"  => rig_version,
         "isAIObject"  => is_ai_object,
+        "rigLoad"     => rig_load,
     },
     classes: { objects::CfmlAi, objects::CfmlModel, objects::CfmlAgent },
 }

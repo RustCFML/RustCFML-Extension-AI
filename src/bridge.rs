@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rustcfml_module::{abi, Ctx, Error, Result, Value};
 use serde_json::Value as Json;
 
-use crate::agent::{self, Event, RunOutcome, RunSpec, ToolOutcome};
+use crate::agent::{self, Event, HookReply, RunOutcome, RunSpec, StopFlag, ToolOutcome};
 use crate::convert;
 use crate::runtime;
 use crate::types::{AiError, ErrorKind, ToolCall};
@@ -41,6 +41,15 @@ pub struct Bridge<'a> {
     tools: HashMap<String, ToolImpl<'a>>,
     on_delta: Option<Value<'a>>,
     invoker: Option<Value<'a>>,
+    /// Hook handlers by lower-case event name, in registration order.
+    hooks: HashMap<String, Vec<Value<'a>>>,
+    /// `needsApproval` predicates by tool name.
+    predicates: HashMap<String, Value<'a>>,
+    /// The struct every hook of this run receives second: Rig's run-scoped
+    /// scratchpad. Made on first use; CFML passes structs by reference, so
+    /// what one hook writes the next one reads.
+    pad: Option<Value<'a>>,
+    stop: StopFlag,
 }
 
 impl<'a> Bridge<'a> {
@@ -54,7 +63,23 @@ impl<'a> Bridge<'a> {
             tools,
             on_delta,
             invoker: None,
+            hooks: HashMap::new(),
+            predicates: HashMap::new(),
+            pad: None,
+            stop: StopFlag::default(),
         }
+    }
+
+    pub fn with_hooks(
+        mut self,
+        hooks: HashMap<String, Vec<Value<'a>>>,
+        predicates: HashMap<String, Value<'a>>,
+        stop: StopFlag,
+    ) -> Self {
+        self.hooks = hooks;
+        self.predicates = predicates;
+        self.stop = stop;
+        self
     }
 
     /// Run the agent loop to completion, servicing it from this thread.
@@ -78,14 +103,48 @@ impl<'a> Bridge<'a> {
                 Ok(Event::Delta(text)) => {
                     if let Some(f) = self.on_delta {
                         // A throwing onDelta ends the run with its own error:
-                        // the caller's code failed, not the model.
-                        if let Err(e) = f.call_as_fn(&[self.ctx.string(&text)]) {
-                            task.abort();
-                            return Err(e);
+                        // the caller's code failed, not the model. One that
+                        // returns false stops the run and keeps what came.
+                        match f.call_as_fn(&[self.ctx.string(&text)]) {
+                            Ok(v) if v.kind() == abi::ty::BOOL && !v.is_true() => {
+                                self.stop.stop("onDelta returned false")
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                task.abort();
+                                return Err(e);
+                            }
                         }
                     }
                 }
-                Ok(Event::Done(result)) => return (*result).map_err(|e| e.to_cfml()),
+                Ok(Event::Hook {
+                    name,
+                    payload,
+                    reply,
+                }) => match self.run_hooks(name, &payload) {
+                    Ok(r) => {
+                        if let Some(tx) = reply {
+                            let _ = tx.send(r);
+                        }
+                    }
+                    Err(e) => {
+                        task.abort();
+                        return Err(e);
+                    }
+                },
+                Ok(Event::Approval { call, reply }) => match self.ask_approval(&call) {
+                    Ok(b) => {
+                        let _ = reply.send(b);
+                    }
+                    Err(e) => {
+                        task.abort();
+                        return Err(e);
+                    }
+                },
+                Ok(Event::Done(result)) => {
+                    self.end_hooks(&result)?;
+                    return (*result).map_err(|e| e.to_cfml());
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     task.abort();
                     return Err(runtime::timeout_error("the agent run", deadline).to_cfml());
@@ -99,6 +158,107 @@ impl<'a> Bridge<'a> {
                 }
             }
         }
+    }
+
+    fn pad(&mut self) -> Value<'a> {
+        if let Some(p) = self.pad {
+            return p;
+        }
+        let p = self.ctx.strukt();
+        self.pad = Some(p);
+        p
+    }
+
+    /// Call every handler for `name`, in order, and merge what they return
+    /// into one action struct. A later handler's key wins; a `stop` ends the
+    /// round. A handler that throws ends the run with its error.
+    fn run_hooks(&mut self, name: &str, payload: &Json) -> Result<HookReply> {
+        let mut reply = HookReply::default();
+        let Some(handlers) = self.hooks.get(&name.to_ascii_lowercase()).cloned() else {
+            return Ok(reply);
+        };
+        let ctx = self.ctx;
+        let event = convert::to_cfml(ctx, payload)?;
+        event.put("event", ctx.string(name))?;
+        let pad = self.pad();
+        for h in handlers {
+            let r = h.call_as_fn(&[event, pad])?;
+            if r.is_null() {
+                continue;
+            }
+            if !convert::is_struct(r) {
+                return Err(Error::expression(format!(
+                    "a [{name}] hook returns a struct of actions, or nothing — got {}",
+                    r.to_string().chars().take(60).collect::<String>()
+                )));
+            }
+            for k in r.keys()? {
+                let v = r.key(k);
+                if k.eq_ignore_ascii_case("model")
+                    && v.native_class_name().unwrap_or("") == "AIModel"
+                {
+                    // An AIModel cannot cross as JSON: it hands its backend
+                    // over on this thread instead.
+                    v.invoke(crate::objects::HANDOFF_METHOD, &[])?;
+                    if let Some((chat, max_tokens)) = crate::objects::take_handoff() {
+                        reply.model = Some(chat);
+                        reply.model_max_tokens = max_tokens;
+                    }
+                    continue;
+                }
+                reply.action.insert(k.to_string(), convert::to_json(v)?);
+            }
+            if reply.action.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("stop") && !matches!(v, Json::Null | Json::Bool(false))
+            }) {
+                break;
+            }
+        }
+        Ok(reply)
+    }
+
+    /// A tool's `needsApproval` predicate, given the call's arguments by
+    /// name like the tool itself. A predicate that throws ends the run: it is
+    /// the application's policy, and guessing either way would be wrong.
+    fn ask_approval(&mut self, call: &ToolCall) -> Result<bool> {
+        let Some(f) = self.predicates.get(&call.name).copied() else {
+            return Ok(false);
+        };
+        let invoker = self.invoker()?;
+        let args = convert::to_cfml(self.ctx, &call.args)?;
+        let r = invoker.invoke("callFn", &[f, args])?;
+        if r.key("ok").is_true() {
+            return Ok(r.has_key("value") && r.key("value").is_true());
+        }
+        let kind = r.key("type").to_string();
+        Err(Error::custom(
+            if kind.is_empty() {
+                "Application".to_string()
+            } else {
+                kind
+            },
+            format!(
+                "the needsApproval check for [{}] failed: {}",
+                call.name,
+                r.key("message")
+            ),
+        ))
+    }
+
+    /// The `end` hooks see how the run finished, or how it failed. What
+    /// they return is ignored; one that throws raises its own error.
+    fn end_hooks(&mut self, result: &std::result::Result<RunOutcome, AiError>) -> Result<()> {
+        if !self.hooks.contains_key("end") {
+            return Ok(());
+        }
+        let payload = match result {
+            Ok(o) => serde_json::json!({ "stopReason": o.stop_reason, "stopDetail": o.stop_detail,
+                "text": o.text, "turns": o.turns, "usage": o.usage.to_json(),
+                "toolCalls": o.tool_calls.len() }),
+            Err(e) => serde_json::json!({ "stopReason": "error", "turns": 0,
+                "error": { "type": e.kind.cfml_type(), "message": e.message } }),
+        };
+        self.run_hooks("end", &payload).map(|_| ())
     }
 
     fn invoker(&mut self) -> Result<Value<'a>> {
@@ -177,7 +337,13 @@ impl<'a> Bridge<'a> {
 }
 
 /// Fold a finished run into the CFML result struct.
-pub fn outcome_to_cfml<'a>(ctx: &'a Ctx, o: &RunOutcome, raw: bool) -> Result<Value<'a>> {
+/// `step` adds what a `step()` did and whether the conversation is done.
+pub fn outcome_to_cfml<'a>(
+    ctx: &'a Ctx,
+    o: &RunOutcome,
+    raw: bool,
+    step: bool,
+) -> Result<Value<'a>> {
     let s = ctx.strukt();
     s.put("text", ctx.string(&o.text))?;
     s.put(
@@ -204,6 +370,16 @@ pub fn outcome_to_cfml<'a>(ctx: &'a Ctx, o: &RunOutcome, raw: bool) -> Result<Va
     s.put("messages", messages_to_cfml(ctx, &o.messages)?)?;
     s.put("finishReason", ctx.string(&o.finish_reason))?;
     s.put("stopReason", ctx.string(o.stop_reason))?;
+    s.put("stopDetail", ctx.string(&o.stop_detail))?;
+    let per_turn = ctx.array_with_capacity(o.turn_usage.len());
+    for u in &o.turn_usage {
+        per_turn.push(convert::to_cfml(ctx, &u.to_json())?)?;
+    }
+    s.put("turnUsage", per_turn)?;
+    if step {
+        s.put("step", ctx.string(o.step_kind.unwrap_or("model")))?;
+        s.put("done", ctx.bool(o.stop_reason == "complete"))?;
+    }
     let pending = ctx.array_with_capacity(o.pending.len());
     for c in &o.pending {
         let t = ctx.strukt();

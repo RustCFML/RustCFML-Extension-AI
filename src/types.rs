@@ -67,6 +67,97 @@ pub struct Img {
     pub media_type: Option<String>,
 }
 
+/// A file attached to a user message by reference or as base64: a video, an
+/// audio clip, a PDF, or an image. Which content block it becomes follows
+/// `kind`, else the media type (`video/*`, `audio/*`, `image/*`, anything
+/// else a document). `params` are merged into that block as the provider's
+/// own fields (Gemini's `video_metadata`, for one).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FilePart {
+    pub url: Option<String>,
+    pub data: Option<String>,
+    pub media_type: Option<String>,
+    pub kind: Option<String>,
+    pub params: Option<Json>,
+}
+
+impl FilePart {
+    /// `video`, `audio`, `image` or `document`.
+    pub fn resolved_kind(&self) -> &'static str {
+        let named = self.kind.as_deref().unwrap_or("").to_ascii_lowercase();
+        let media = self
+            .media_type
+            .as_deref()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let url = self.url.as_deref().unwrap_or("").to_ascii_lowercase();
+        match named.as_str() {
+            "video" => "video",
+            "audio" => "audio",
+            "image" => "image",
+            "document" | "file" | "pdf" => "document",
+            _ if media.starts_with("video/") => "video",
+            _ if media.starts_with("audio/") => "audio",
+            _ if media.starts_with("image/") => "image",
+            // A video site's link has no file type to go by.
+            _ if media.is_empty()
+                && (url.contains("youtube.com/") || url.contains("youtu.be/")) =>
+            {
+                "video"
+            }
+            _ => "document",
+        }
+    }
+
+    fn to_json(&self) -> Json {
+        let mut o = Map::new();
+        for (k, v) in [
+            ("url", &self.url),
+            ("data", &self.data),
+            ("mediaType", &self.media_type),
+            ("kind", &self.kind),
+        ] {
+            if let Some(v) = v {
+                o.insert(k.into(), Json::from(v.clone()));
+            }
+        }
+        if let Some(p) = &self.params {
+            o.insert("params".into(), p.clone());
+        }
+        Json::Object(o)
+    }
+}
+
+pub fn file_from_json(f: &Json) -> Result<FilePart, String> {
+    let o = match f {
+        Json::String(u) => {
+            return Ok(FilePart {
+                url: Some(u.clone()),
+                ..FilePart::default()
+            })
+        }
+        Json::Object(o) => o,
+        _ => return Err("a file is a URL string or a struct with url or data".into()),
+    };
+    let get = |k: &str| {
+        o.iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v)
+    };
+    let s = |k: &str| get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let part = FilePart {
+        url: s("url"),
+        data: s("data"),
+        media_type: s("mediaType"),
+        kind: s("kind"),
+        params: get("params").filter(|p| p.is_object()).cloned(),
+    };
+    if part.url.is_none() && part.data.is_none() {
+        return Err("a file needs a url or base64 data".into());
+    }
+    Ok(part)
+}
+
 /// One message of a conversation, in a provider-neutral shape.
 ///
 /// `native` is the backend's own serialisation of the same message when it
@@ -85,6 +176,7 @@ pub struct Msg {
     pub is_error: bool,
     pub documents: Vec<Doc>,
     pub images: Vec<Img>,
+    pub files: Vec<FilePart>,
     pub native: Option<String>,
 }
 
@@ -99,6 +191,7 @@ impl Msg {
             is_error: false,
             documents: Vec::new(),
             images: Vec::new(),
+            files: Vec::new(),
             native: None,
         }
     }
@@ -188,6 +281,12 @@ impl Msg {
                 ),
             );
         }
+        if !self.files.is_empty() {
+            m.insert(
+                "files".into(),
+                Json::Array(self.files.iter().map(FilePart::to_json).collect()),
+            );
+        }
         if let Some(n) = &self.native {
             m.insert("native".into(), Json::from(n.clone()));
         }
@@ -271,6 +370,11 @@ impl Msg {
         if let Some(Json::Array(imgs)) = get("images") {
             for i in imgs {
                 msg.images.push(img_from_json(i)?);
+            }
+        }
+        if let Some(Json::Array(files)) = get("files") {
+            for f in files {
+                msg.files.push(file_from_json(f)?);
             }
         }
         msg.native = s("native").filter(|n| !n.is_empty());
@@ -478,6 +582,78 @@ pub struct Turn {
     pub citations: Vec<Json>,
 }
 
+/// One piece of a streamed reply, as it arrives. Tool calls stream in three
+/// steps (start with the tool's name, argument fragments, end with the whole
+/// call) so a caller can show a call taking shape, or stop it before it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamPiece {
+    Text(String),
+    Reasoning(String),
+    ToolStart { index: usize, name: String },
+    ToolArgs { index: usize, json: String },
+    ToolEnd { index: usize, call: ToolCall },
+}
+
+/// Audio to transcribe.
+#[derive(Clone, Debug, Default)]
+pub struct TranscribeRequest {
+    pub data: Vec<u8>,
+    pub filename: String,
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    pub temperature: Option<f64>,
+    pub params: Map<String, Json>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Transcript {
+    pub text: String,
+    pub language: Option<String>,
+    pub duration: Option<f64>,
+    /// `{ start, end, text [, speaker] }` per segment, when the provider gives them.
+    pub segments: Vec<Json>,
+    pub usage: Usage,
+    pub model: Option<String>,
+    pub raw: Json,
+}
+
+/// A picture to make.
+#[derive(Clone, Debug, Default)]
+pub struct ImageRequest {
+    pub prompt: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Reference images, for providers that edit or compose from them.
+    pub images: Vec<Img>,
+    pub params: Map<String, Json>,
+}
+
+/// Speech to synthesise.
+#[derive(Clone, Debug, Default)]
+pub struct SpeechRequest {
+    pub text: String,
+    pub voice: String,
+    pub speed: Option<f64>,
+    pub params: Map<String, Json>,
+}
+
+/// Bytes a model made: an image or audio.
+#[derive(Clone, Debug, Default)]
+pub struct Media {
+    pub data: Vec<u8>,
+    pub usage: Usage,
+    pub model: Option<String>,
+    pub raw: Json,
+}
+
+/// A file read for a model's context: its text, and its pages for a PDF.
+#[derive(Clone, Debug, Default)]
+pub struct LoadedFile {
+    pub path: String,
+    pub text: String,
+    pub pages: Vec<String>,
+}
+
 /// The result of an embedding call.
 #[derive(Clone, Debug, Default)]
 pub struct Embedded {
@@ -509,6 +685,9 @@ pub enum ErrorKind {
     MaxTurns,
     /// The run was cancelled.
     Cancelled,
+    /// A hook stopped a streamed reply part-way. The loop turns this into a
+    /// `stopped` result; it reaches CFML only if something else goes wrong.
+    Stopped,
 }
 
 impl ErrorKind {
@@ -524,6 +703,7 @@ impl ErrorKind {
             ErrorKind::Output => "rig.output",
             ErrorKind::MaxTurns => "rig.maxTurns",
             ErrorKind::Cancelled => "rig.cancelled",
+            ErrorKind::Stopped => "rig.stopped",
         }
     }
 }

@@ -29,14 +29,17 @@ use rig_core::operation::{Completion, Embedding};
 use rig_core::providers::openai::wire::{Auth, Dialect, Quirks};
 use rig_core::providers::openai::{OpenAIConfig, Route};
 use rig_core::providers::registry::{Format as RigFormat, ProviderConfig, ProviderId};
-use rig_core::streaming::{Item, StreamEvent};
+use rig_core::streaming::{Item, PartKind, StreamEvent};
 use rig_core::DynModel;
 use serde_json::{Map, Value as Json};
 
 use super::{
-    BoxFut, ChatBackend, DeltaSink, EmbedBackend, Format, Provider, ProviderInfo, ProviderSpec,
+    BoxFut, ChatBackend, EmbedBackend, Format, Provider, ProviderInfo, ProviderSpec, StreamSink,
 };
-use crate::types::{AiError, ChatRequest, ErrorKind, Msg, Role, ToolCall, ToolChoice, Turn, Usage};
+use crate::types::{
+    AiError, ChatRequest, ErrorKind, ImageRequest, LoadedFile, Media, Msg, Role, SpeechRequest,
+    StreamPiece, ToolCall, ToolChoice, TranscribeRequest, Transcript, Turn, Usage,
+};
 
 /// The names that mean "an OpenAI-compatible server Rig has no preset for".
 const GENERIC_NAMES: &[&str] = &[
@@ -296,6 +299,232 @@ impl Provider for RigProvider {
     fn info(&self) -> &ProviderInfo {
         &self.info
     }
+
+    fn transcribe(&self, model: &str, req: TranscribeRequest) -> BoxFut<Transcript> {
+        let label = format!(
+            "{} transcription model [{model}] at {}",
+            self.info.vendor, self.info.base_url
+        );
+        let mut b = rig_core::transcription::TranscriptionRequestBuilder::new(req.data)
+            .filename(Some(req.filename));
+        if let Some(l) = req.language {
+            b = b.language(l);
+        }
+        if let Some(p) = req.prompt {
+            b = b.prompt(p);
+        }
+        if let Some(t) = req.temperature {
+            b = b.temperature(t);
+        }
+        if !req.params.is_empty() {
+            b = b.additional_params(Json::Object(req.params));
+        }
+        let request = b.build();
+        let fut: BoxFut<rig_core::transcription::TranscriptionResponse> = match &self.config {
+            ProviderConfig::OpenAi(c) => {
+                let m = c.clone().connect(self.http.clone()).transcription(model);
+                let label = label.clone();
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Gemini(c) => {
+                let m = c.clone().connect(self.http.clone()).transcription(model);
+                let label = label.clone();
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Anthropic(_) => return unsupported("transcription"),
+        };
+        Box::pin(async move {
+            let r = fut.await?;
+            Ok(Transcript {
+                segments: r
+                    .segments
+                    .iter()
+                    .map(|s| {
+                        let mut o =
+                            serde_json::json!({ "start": s.start, "end": s.end, "text": s.text });
+                        if let Some(sp) = &s.speaker {
+                            o["speaker"] = Json::from(sp.clone());
+                        }
+                        o
+                    })
+                    .collect(),
+                text: r.text,
+                language: r.language,
+                duration: r.duration,
+                usage: usage(&r.usage),
+                model: r.model,
+                raw: r.raw,
+            })
+        })
+    }
+
+    fn generate_image(&self, model: &str, req: ImageRequest) -> BoxFut<Media> {
+        let label = format!(
+            "{} image model [{model}] at {}",
+            self.info.vendor, self.info.base_url
+        );
+        let mut b = rig_core::image_generation::ImageGenerationRequestBuilder::new(req.prompt);
+        if let Some(w) = req.width {
+            b = b.width(w);
+        }
+        if let Some(h) = req.height {
+            b = b.height(h);
+        }
+        for i in &req.images {
+            match image(i) {
+                Ok(UserContent::Image(img)) => b = b.image(img),
+                Ok(_) => {}
+                Err(e) => return Box::pin(async move { Err(e) }),
+            }
+        }
+        if !req.params.is_empty() {
+            b = b.additional_params(Json::Object(req.params));
+        }
+        let request = b.build();
+        let fut: BoxFut<rig_core::image_generation::ImageGenerationResponse> = match &self.config {
+            ProviderConfig::OpenAi(c) => {
+                let m = c.clone().connect(self.http.clone()).image_generation(model);
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Gemini(c) => {
+                let m = c.clone().connect(self.http.clone()).image_generation(model);
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Anthropic(_) => return unsupported("image generation"),
+        };
+        Box::pin(async move {
+            let r = fut.await?;
+            Ok(Media {
+                data: r.image,
+                usage: usage(&r.usage),
+                model: r.model,
+                raw: r.raw,
+            })
+        })
+    }
+
+    fn speak(&self, model: &str, req: SpeechRequest) -> BoxFut<Media> {
+        let label = format!(
+            "{} speech model [{model}] at {}",
+            self.info.vendor, self.info.base_url
+        );
+        let mut b =
+            rig_core::audio_generation::AudioGenerationRequestBuilder::new(req.text, req.voice);
+        if let Some(s) = req.speed {
+            b = b.speed(s as f32);
+        }
+        if !req.params.is_empty() {
+            b = b.additional_params(Json::Object(req.params));
+        }
+        let request = b.build();
+        let fut: BoxFut<rig_core::audio_generation::AudioGenerationResponse> = match &self.config {
+            ProviderConfig::OpenAi(c) => {
+                let m = c.clone().connect(self.http.clone()).audio_generation(model);
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Gemini(c) => {
+                let m = c.clone().connect(self.http.clone()).audio_generation(model);
+                Box::pin(async move { m.call(request).await.map_err(|e| map_err(&label, e)) })
+            }
+            ProviderConfig::Anthropic(_) => return unsupported("speech"),
+        };
+        Box::pin(async move {
+            let r = fut.await?;
+            Ok(Media {
+                data: r.audio,
+                usage: usage(&r.usage),
+                model: r.model,
+                raw: r.raw,
+            })
+        })
+    }
+}
+
+fn unsupported<T: Send + 'static>(what: &'static str) -> BoxFut<T> {
+    Box::pin(async move {
+        Err(AiError::new(
+            ErrorKind::Request,
+            format!(
+                "the Anthropic Messages API has no {what} endpoint — use an OpenAI-compatible or \
+                 Gemini provider"
+            ),
+        ))
+    })
+}
+
+/// Files for a model's context, through Rig's loaders: a glob of paths, each
+/// read as UTF-8 text, or for a `.pdf` the text of each page (Rig's `pdf`
+/// loader, on lopdf).
+pub fn load_files(pattern: &str, ignore_errors: bool) -> Result<Vec<LoadedFile>, AiError> {
+    use rig_core::loaders::pdf::PdfFileLoader;
+    use rig_core::loaders::FileLoader;
+
+    let fail = |what: String| AiError::new(ErrorKind::Request, what);
+    let mut out = Vec::new();
+    let paths = FileLoader::with_glob(pattern)
+        .map_err(|e| fail(format!("[{pattern}] is not a usable path or glob: {e}")))?;
+    for p in paths {
+        let path = match p {
+            Ok(p) => p,
+            Err(e) if ignore_errors => {
+                let _ = e;
+                continue;
+            }
+            Err(e) => return Err(fail(format!("could not read a match for [{pattern}]: {e}"))),
+        };
+        if path.is_dir() {
+            continue;
+        }
+        let shown = path.display().to_string();
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) if ignore_errors => continue,
+            Err(e) => return Err(fail(format!("could not read [{shown}]: {e}"))),
+        };
+        let is_pdf = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            || bytes.starts_with(b"%PDF-");
+        if is_pdf {
+            // Pages are extracted once; a document that does not load gives
+            // no pages, and is loaded again only to say why.
+            let pages: Vec<String> = PdfFileLoader::from_bytes(bytes.clone())
+                .load()
+                .ignore_errors()
+                .by_page()
+                .into_iter()
+                .map(|r| r.unwrap_or_default())
+                .collect();
+            if pages.is_empty() {
+                if let Some(Err(e)) = PdfFileLoader::from_bytes(bytes).load().into_iter().next() {
+                    if ignore_errors {
+                        continue;
+                    }
+                    return Err(fail(format!("could not read the PDF [{shown}]: {e}")));
+                }
+            }
+            out.push(LoadedFile {
+                path: shown,
+                text: pages.concat(),
+                pages,
+            });
+        } else {
+            match String::from_utf8(bytes) {
+                Ok(text) => out.push(LoadedFile {
+                    path: shown,
+                    text,
+                    pages: Vec::new(),
+                }),
+                Err(_) if ignore_errors => continue,
+                Err(_) => {
+                    return Err(fail(format!(
+                        "[{shown}] is not UTF-8 text or a PDF — pass {{ ignoreErrors = true }} to skip such files"
+                    )))
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The vendor name as Rig spells it. Rig files Gemini under `gcp.gemini`;
@@ -408,22 +637,65 @@ impl ChatBackend for RigChat {
         })
     }
 
-    fn stream(&self, req: ChatRequest, mut sink: DeltaSink) -> BoxFut<Turn> {
+    fn stream(&self, req: ChatRequest, mut sink: StreamSink) -> BoxFut<Turn> {
         let model = self.model.clone();
         let label = self.label.clone();
         Box::pin(async move {
             let request = build_request(req)?;
             let mut stream = model.stream(request).map_err(|e| map_err(&label, e))?;
             while let Some(item) = stream.next().await {
-                match item {
-                    Ok(Item::Event(StreamEvent::Text { text, .. })) => sink(&text),
-                    Ok(_) => {}
+                let piece = match item {
+                    Ok(Item::Event(event)) => stream_piece(event),
+                    Ok(_) => None,
                     Err(e) => return Err(map_err(&label, e)),
+                };
+                if let Some(piece) = piece {
+                    if !sink(piece).await {
+                        // Dropping the stream drops the HTTP request with it.
+                        return Err(AiError::new(
+                            ErrorKind::Stopped,
+                            "a hook stopped the streamed reply",
+                        ));
+                    }
                 }
             }
             let response = stream.finish().await.map_err(|e| map_err(&label, e))?;
             turn_from(response)
         })
+    }
+}
+
+/// Rig's stream event as our piece. A tool call arrives as a start naming the
+/// tool, argument fragments, and an end carrying the whole call; images and
+/// provider-opaque parts have no piece.
+fn stream_piece(event: StreamEvent) -> Option<StreamPiece> {
+    match event {
+        StreamEvent::Text { text, .. } => Some(StreamPiece::Text(text)),
+        StreamEvent::Reasoning { text, .. } => Some(StreamPiece::Reasoning(text)),
+        StreamEvent::Start {
+            part,
+            kind: PartKind::ToolCall,
+            name,
+        } => Some(StreamPiece::ToolStart {
+            index: part.index(),
+            name: name.map(|n| n.as_str().to_string()).unwrap_or_default(),
+        }),
+        StreamEvent::Arguments { part, json } => Some(StreamPiece::ToolArgs {
+            index: part.index(),
+            json,
+        }),
+        StreamEvent::End {
+            part,
+            content: AssistantContent::ToolCall(c),
+        } => Some(StreamPiece::ToolEnd {
+            index: part.index(),
+            call: ToolCall {
+                id: c.id.wire().into_owned(),
+                name: c.function.name.as_str().to_string(),
+                args: c.function.arguments_value(),
+            },
+        }),
+        _ => None,
     }
 }
 
@@ -589,6 +861,9 @@ fn to_rig_messages(msgs: &[Msg]) -> Result<Vec<Message>, AiError> {
                 for i in &m.images {
                     content.push(image(i)?);
                 }
+                for f in &m.files {
+                    content.push(file_part(f)?);
+                }
                 if !m.text.is_empty() || content.is_empty() {
                     content.push(UserContent::text(m.text.clone()));
                 }
@@ -674,6 +949,45 @@ fn image(i: &crate::types::Img) -> Result<UserContent, AiError> {
             "an image needs a url or data",
         )),
     }
+}
+
+/// A file part as Rig's content block of the same kind.
+fn file_part(f: &crate::types::FilePart) -> Result<UserContent, AiError> {
+    use rig_core::completion::message::{
+        Audio, AudioMediaType, DocumentSourceKind, Video, VideoMediaType,
+    };
+    let source = match (&f.url, &f.data) {
+        (_, Some(d)) => DocumentSourceKind::Base64(d.clone()),
+        (Some(u), None) => DocumentSourceKind::Url(u.clone()),
+        _ => {
+            return Err(AiError::new(
+                ErrorKind::Request,
+                "a file needs a url or data",
+            ))
+        }
+    };
+    let mime = f.media_type.as_deref();
+    Ok(match f.resolved_kind() {
+        "video" => UserContent::Video(Video {
+            data: source,
+            media_type: mime.and_then(VideoMediaType::from_mime_type),
+            additional_params: f.params.clone(),
+        }),
+        "audio" => UserContent::Audio(Audio {
+            data: source,
+            media_type: mime.and_then(AudioMediaType::from_mime_type),
+        }),
+        "image" => image(&crate::types::Img {
+            url: f.url.clone(),
+            data: f.data.clone(),
+            media_type: f.media_type.clone(),
+        })?,
+        _ => UserContent::Document(DocumentContent {
+            data: DocumentData::File(source),
+            media_type: mime.and_then(DocumentMediaType::from_mime_type),
+            additional_params: f.params.clone(),
+        }),
+    })
 }
 
 fn turn_from(resp: CompletionResponse) -> Result<Turn, AiError> {

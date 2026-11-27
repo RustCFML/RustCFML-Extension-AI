@@ -31,10 +31,10 @@ machine's `stable` is older.
 |---|---|
 | `src/lib.rs` | `module!` (tier 3), the three BIFs, the version tests |
 | `src/objects.rs` | the CFML classes and option parsing |
-| `src/agent.rs` | the agent loop: our own, over the completion API, on the service thread |
+| `src/agent.rs` | the agent loop: our own, over the completion API, on the service thread; hooks, budgets, stepping |
 | `src/bridge.rs` | the CFML-thread side of a run: tool dispatch, deltas, the deadline |
 | `src/backend/mod.rs` | the traits the rest of the crate uses (`Provider`, `ChatBackend`, `EmbedBackend`) |
-| `src/backend/rig.rs` | **the only file that names a Rig type** |
+| `src/backend/rig.rs` | **the only file that names a Rig type**; also media models and `rigLoad()`'s loaders |
 | `src/types.rs` | our own message/request/turn/usage/error types |
 | `src/retain.rs` | how a CFML value is kept past its call (`Rooted` today; `Retained` when it lands) |
 | `src/mcp.rs` | MCP over Streamable HTTP via rig-rmcp/rmcp |
@@ -58,6 +58,15 @@ machine's `stable` is older.
   back into the same agent object.
 * Mutators return `ctx.this()`; terminals return data. Every method is in
   `method_params` so named arguments bind.
+* **Hooks are round trips too.** The loop sends `Event::Hook` and waits for
+  the merged action struct only when a handler is registered for that event
+  (`RunSpec.hooks`); streamed text and reasoning are fire-and-forget, streamed
+  tool-call pieces are waited for so a `stop` lands before the call runs.
+  `toolCall` decisions are made for every call of a turn before any runs.
+* **An `AIModel` cannot be read back from a `Value`** (the ABI has no
+  downcast). A hook's `{ model = someModel }` is resolved by invoking the
+  model's hidden `__rigHandoff` method, which puts its backend in a
+  thread-local slot the bridge takes from straight after.
 * Pin crates exactly (`=x.y.z`) for rig-*, rmcp and reqwest.
 
 ## Things that have already gone wrong here, or nearly

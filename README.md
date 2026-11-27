@@ -37,7 +37,7 @@ rustcfml ext list
 ```
 
 …or drop the `.rcx` into your application's `extensions/` directory. It is
-about 5 MB per platform. Requires RustCFML v0.752.0 or newer (extension tier
+about 6.5 MB per platform. Requires RustCFML v0.752.0 or newer (extension tier
 3: it calls CFML closures and component methods).
 
 New to `.rcx` extensions? The engine documentation covers
@@ -60,9 +60,11 @@ installed `.rcx` stale; always go through `rustcfml ext build`.
 
 ```cfml
 AI( providerOrRef [, options] )   // a provider
-rigVersion()                      // { extension, rig, formats, vendors, mcp }
+rigLoad( pathOrGlob [, options] ) // files read for a model's context, PDFs as text
+rigVersion()                      // { extension, rig, formats, vendors, mcp, hooks }
 isAIObject( value )               // true for AI, AIModel and AIAgent objects
 ```
+
 
 `providerOrRef` is one of:
 
@@ -102,6 +104,9 @@ Options:
 |---|---|
 | `chat( promptOrMessages [, options] )` | `{ text, usage, finishReason, model, toolCalls, reasoning, citations, message [, output] [, raw] }` |
 | `embed( stringOrArray [, options] )` | one array of floats for a string, an array of them for an array |
+| `transcribe( pathOrBinary [, options] )` | `{ text, language, duration, segments, usage, model [, raw] }`, [below](#transcription-images-and-speech) |
+| `generateImage( prompt [, options] )` | `{ image, mediaType, bytes, usage, model [, raw] }` |
+| `speak( text [, options] )` | `{ audio, mediaType, bytes, usage, model [, raw] }` |
 | `agent()` | AIAgent |
 | `name()` | string |
 
@@ -109,8 +114,8 @@ Options:
 an array of messages ([shape below](#messages)). Options: `system`,
 `temperature`, `maxTokens`, `params`, `tools` (declarations only — calls come
 back in `toolCalls` unrun), `toolChoice`, `output` (a JSON schema; `output`
-in the result is the parsed answer), `documents`, `images`, `raw`, `timeout`,
-and the generation options.
+in the result is the parsed answer), `documents`, `images`, `files`, `raw`,
+`timeout`, and the generation options.
 
 **Generation options**, accepted by `model()`, `chat()` and the agent
 builder: `topP`, `seed`, `stop`, `reasoning` (`off`, `minimal`, `low`,
@@ -152,17 +157,22 @@ data.**
 | `tools( componentOrPath [, { needsApproval } ] )` | every `tool`-annotated method of a component |
 | `mcp( url [, { headers, prefix, timeout } ] )` | every tool of an MCP server (Streamable HTTP) |
 | `toolChoice( choice )` | `auto`, `none`, `required`, a tool name or an array of names |
+| `on( event, handler )` | a lifecycle hook, [below](#hooks) |
+| `off( [event] )` | remove an event's hooks, or all of them |
+| `budget( { tokens, cost, toolCalls } )` | limits on each run, [below](#budgets) |
 
 | Terminal | Returns |
 |---|---|
 | `run( input [, options] )` | the result struct |
 | `stream( input, onDelta [, options] )` | the same, after calling `onDelta( text )` per fragment |
 | `resume( messages, input [, options] )` | the same, continuing a stored conversation |
-| `describe()` | the builder's configuration, tools included |
+| `step( messagesOrInput [, input [, options] ] )` | one step of the loop, [below](#stepping) |
+| `describe()` | the builder's configuration, tools and hooks included |
 
 Run options: `tools` (implementations, below), `timeout`, `maxTurns`,
 `onMaxTurns` (`error` or `return`), `messages` (history to start from),
-`documents`, `images`, `raw`.
+`documents`, `images`, `files`, `hooks` (`{ event = handler }`, after the
+agent's own, for this run only), `budget`, `raw`.
 
 The result:
 
@@ -170,11 +180,13 @@ The result:
 {
   text, output, outputMode,
   usage,                      // summed over every turn
+  turnUsage: [ usage, … ],    // each model call's own
   turns,
   toolCalls: [ { id, name, args, result, isError, ms } ],
   messages,                   // the whole conversation, ready to store
   finishReason,               // the last turn's
-  stopReason,                 // complete | approval | maxTurns
+  stopReason,                 // complete | approval | maxTurns | stopped | budget
+  stopDetail,                 // why, for stopped and budget
   pending: [ { id, name, args } ],   // calls waiting for approval
   model, reasoning, citations [, raw]
 }
@@ -316,6 +328,77 @@ engine API built specifically for keeping functions ("retained values") is
 on its way; the extension will move to it without any change to this API.
 See [docs/abi-proposal.md](docs/abi-proposal.md).
 
+## Hooks
+
+`on( event, handler )` runs CFML at the points of the loop where Rig's
+`AgentHook` does. A handler gets the event as a struct, and a second struct
+that is the same for every hook of one run and fresh for the next (Rig's
+run scratchpad). It returns nothing to carry on, or a struct of actions.
+Several handlers for one event run in order; a later key wins and a `stop`
+ends the round. A handler that throws ends the run with its error.
+
+| event | when, and what it sees | actions |
+|---|---|---|
+| `start` | before the first model call: `input`, `messages` | `input` (rewrite), `stop` |
+| `request` | before each model call: `turn`, `messages`, `instructions`, `toolChoice`, `tools`, `usage` so far | for this call only: `instructions`, `temperature`, `maxTokens`, `toolChoice`, `tools` (narrow to these names), `params`, `messages`, `model` (a name on the same provider, or an `AIModel`); `stop` |
+| `response` | after each model call: `turn`, `text`, `toolCalls`, `usage` (this call's), `finishReason`, `reasoning`, `model`, `maxTokens`, `raw`, `ms` | `retry` (a string: keep the reply and send it as feedback; `true`: discard and ask again; only for a turn without tool calls, and it uses a turn), `stop` |
+| `toolCall` | before each call runs, every call of the turn first: `turn`, `id`, `name`, `args`, `resumed` | `deny` (or `skip`): answer with this reason, as an error; `result`: answer with this, as a success; `args`: run with these; `approve`: run a gated call now; `pause`: wait for a person (`stopReason = "approval"`); `stop` |
+| `toolResult` | after each call: `turn`, `id`, `name`, `args`, `result`, `isError`, `ms` | `result` (what the model sees), `isError`, `stop` |
+| `invalidToolCall` | a call to a tool that does not exist: `name`, `args`, `available` | `repair` (a real tool's name), `deny`, `result`, `stop` |
+| `turn` | after a turn's model call and its tools: `turn`, `text`, `toolCalls`, `usage`, `totalUsage` | `stop` |
+| `toolCallStart`, `toolCallDelta`, `toolCallEnd` | a streamed tool call taking shape: `index`, `name`; `delta`, `text` so far, `partial` (the arguments parsed so far); `id`, `args` | `stop` (before the call runs) |
+| `reasoningDelta` | streamed reasoning: `text` | none |
+| `end` | the run finished or failed: `stopReason`, `stopDetail`, `text`, `turns`, `usage`, or `error` | none |
+
+Every event also carries `event`, its name. Registering a streamed event
+makes `run()` stream, so it fires. A `stop` returns the run with
+`stopReason = "stopped"` and the reason in `stopDetail`; the conversation so
+far is in `messages`.
+
+```cfml
+// Rig's approval-policy example: allow-list one tool, cap the other
+agent.on( "toolCall", function( call ) {
+    if ( call.name == "search_web" ) return;
+    if ( call.name == "transfer_funds" && call.args.amount <= 1000 ) return;
+    return { deny = "denied by policy: transfers over $1000 need a person" };
+} );
+
+// force a tool on the first turn only
+agent.on( "request", function( e ) { if ( e.turn == 1 ) return { toolChoice = "required" }; } );
+
+// a cheap model gathers, a strong one answers
+agent.on( "request", function( e ) { return { model = e.turn == 1 ? fast : strong }; } );
+```
+
+`needsApproval` may also be a function of the call's arguments, by name like
+the tool itself, so only some calls wait: `{ handler = refund, needsApproval =
+function( order, amount ) { return arguments.amount > 100; } }`. When a turn
+has a call that must wait, nothing of that turn runs until `resume()`; a call
+still undecided then is declined.
+
+## Budgets
+
+`budget( { tokens, cost, toolCalls } )`, or the `budget` run option, limits
+each run. Tokens and cost are checked before each model call, so the call
+that crosses the line is the overshoot; the run then returns with
+`stopReason = "budget"`. Tool calls past `toolCalls` are answered with a
+message instead of running, so the model can finish with what it has.
+
+## Stepping
+
+`step()` runs one step of the loop and returns: a model call, or the tool
+calls that call asked for. The conversation is the state, plain data like
+`messages` everywhere else, so it can be stored between steps:
+
+```cfml
+s = agent.step( "What is 2 + 5?" );           // step = "model", pending = [ add(…) ]
+s = agent.step( serializeJSON( s.messages ) ); // step = "tools": the calls ran
+s = agent.step( s.messages );                  // step = "model", done = true
+```
+
+A step result adds `step` (`model` or `tools`) and `done`. Approval works
+as in `resume()`: `step( messages, { approve = [ id ] } )`.
+
 ## Structured output
 
 ```cfml
@@ -367,8 +450,52 @@ r = agent.stream( "Tell me a story", function( text ) {
 
 `onDelta` gets each text fragment as it arrives, on the thread that called
 `stream()`, and the result is the same struct `run()` returns. Tools still
-run between turns; only answer text is streamed. If `onDelta` throws, the run
-stops and that error is what you catch.
+run between turns. If `onDelta` returns `false` the run stops there and
+returns what it has (`stopReason = "stopped"`); if it throws, the run stops
+and that error is what you catch. Reasoning and tool-call arguments stream to
+[hooks](#hooks).
+
+## Transcription, images and speech
+
+Rig's `transcription`, `image_generation` and `audio_generation` models, on
+the OpenAI-compatible and Gemini providers (Anthropic has none):
+
+```cfml
+openai = AI( "openai" );
+t = openai.model( "whisper-1" ).transcribe( expandPath( "meeting.mp3" ), { language = "en" } );
+img = openai.model( "gpt-image-1" ).generateImage( "a flat banana icon", { size = "1024x1024" } );
+fileWrite( expandPath( "banana.png" ), img.image );
+s = openai.model( "tts-1" ).speak( "Have a wonderful day!", { voice = "alloy" } );
+
+gemini = AI( "gemini" );
+gemini.model( "gemini-3.1-flash-image" ).generateImage( "…", { width = 16, height = 9 } );  // aspect ratio
+gemini.model( "gemini-3.8-flash-lite-tts" ).speak( "…", { voice = "Kore" } );
+```
+
+`transcribe()` takes a path or binary, plus `filename`, `language`,
+`prompt`, `temperature`. `generateImage()` takes `width`/`height` or `size`,
+and `images` (references to edit or compose from). `speak()` takes `voice`
+and `speed`. All three take `params` (merged into the provider's request),
+`timeout` and `raw`. Images and audio come back as binary with their
+`mediaType` read from the bytes.
+
+## Files, and loading them
+
+A user message can carry `files`, by URL or as base64: video, audio, PDFs,
+images. Each becomes the provider's own content block, chosen by `kind` or
+`mediaType`; `params` go into that block as the provider's fields:
+
+```cfml
+gemini.model( "gemini-2.5-pro" ).chat( "Summarize the video.", { files = [
+    { url = "https://www.youtube.com/watch?v=emtHJIxLwEc", params = { videoMetadata = { fps = 0.2 } } }
+] } );
+```
+
+`rigLoad( pathOrGlob [, { ignoreErrors } ] )` reads files through Rig's
+loaders, for retrieval or `documents`: `[ { path, name, text, pages } ]`,
+UTF-8 text as it is and a PDF's text page by page (lopdf, through Rig's
+`pdf` loader). A file that is neither is an error unless `ignoreErrors`.
+Relative paths resolve against the working directory; use `expandPath()`.
 
 ## Resume: durable conversations and approvals
 
@@ -465,8 +592,10 @@ Every failure is a catchable CFML error with a type:
   work for very large replies does share the thread.
 - Each `AI()` builds its own HTTP client and connection pool. Build providers
   once (in `onApplicationStart`) rather than per request.
-- `onDelta` receives answer text only, not reasoning or tool-argument
-  fragments.
+- `onDelta` receives answer text only; reasoning and tool-argument fragments
+  go to the `reasoningDelta` and `toolCallDelta` hooks.
+- Not covered against live providers: transcription, image and speech
+  generation (tested against the fake provider's OpenAI and Gemini shapes).
 - A tool that throws is caught by a small CFML component shipped in the
   extension (`rig.Invoker`), because the engine currently raises an error
   from CFML that an extension called even after the extension has handled

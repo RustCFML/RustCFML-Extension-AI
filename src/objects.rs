@@ -4,14 +4,15 @@
 //! Mutators return `this` so calls chain; terminals return data. Every
 //! terminal has a deadline and raises a catchable `rig.*` error.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustcfml_module::{abi, Ctx, Error, NativeClass, Result, Value};
 use serde_json::{Map, Value as Json};
 
-use crate::agent::{Decision, OutputMode, OutputSpec, RunSpec};
+use crate::agent::{Budget, Decision, OutputMode, OutputSpec, RunSpec, StopFlag};
 use crate::backend::{self, ChatBackend, Format, Provider, ProviderSpec};
 use crate::bridge::{self, Bridge, ToolImpl};
 use crate::convert::{self, arg, opt, opt_bool, opt_f64, opt_str, opt_u64};
@@ -20,11 +21,91 @@ use crate::retain::Kept;
 use crate::runtime;
 use crate::schema;
 use crate::types::{
-    doc_from_json, img_from_json, ChatRequest, GenOptions, Msg, Role, ToolChoice, ToolSpec,
+    doc_from_json, file_from_json, img_from_json, ChatRequest, GenOptions, ImageRequest, Msg, Role,
+    SpeechRequest, ToolChoice, ToolSpec, TranscribeRequest,
 };
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const DEFAULT_MAX_TURNS: u32 = 10;
+
+/// The hook events an agent knows, as CFML spells them.
+pub const HOOK_EVENTS: &[&str] = &[
+    "start",
+    "request",
+    "response",
+    "toolCall",
+    "toolResult",
+    "invalidToolCall",
+    "turn",
+    "toolCallStart",
+    "toolCallDelta",
+    "toolCallEnd",
+    "reasoningDelta",
+    "end",
+];
+
+/// Events that only a streamed reply produces: registering one makes `run()`
+/// stream too, or the hook would never fire.
+const STREAM_EVENTS: &[&str] = &[
+    "toolcallstart",
+    "toolcalldelta",
+    "toolcallend",
+    "reasoningdelta",
+];
+
+/// The method a hook's `{ model = someAIModel }` is resolved through. A
+/// native object cannot be read back from a `Value`, so the model puts its
+/// backend in a slot on this thread and the bridge takes it straight after.
+pub const HANDOFF_METHOD: &str = "__rigHandoff";
+
+/// A model handed over through [`HANDOFF_METHOD`]: its backend, and its own
+/// `maxTokens` default, which a provider such as Anthropic cannot do without.
+pub type Handoff = (Arc<dyn ChatBackend>, Option<u64>);
+
+thread_local! {
+    static HANDOFF: RefCell<Option<Handoff>> = const { RefCell::new(None) };
+}
+
+pub fn take_handoff() -> Option<Handoff> {
+    HANDOFF.with(|h| h.borrow_mut().take())
+}
+
+/// What a byte string is, from its first bytes, for the `mediaType` of a
+/// generated image or audio.
+fn sniff(b: &[u8]) -> &'static str {
+    let starts = |p: &[u8]| b.starts_with(p);
+    if starts(b"\x89PNG") {
+        "image/png"
+    } else if starts(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if starts(b"GIF8") {
+        "image/gif"
+    } else if b.len() > 12 && starts(b"RIFF") && &b[8..12] == b"WEBP" {
+        "image/webp"
+    } else if b.len() > 12 && starts(b"RIFF") && &b[8..12] == b"WAVE" {
+        "audio/wav"
+    } else if starts(b"ID3") || starts(&[0xFF, 0xFB]) || starts(&[0xFF, 0xF3]) {
+        "audio/mpeg"
+    } else if starts(b"OggS") {
+        "audio/ogg"
+    } else if starts(b"fLaC") {
+        "audio/flac"
+    } else if b.len() > 8 && &b[4..8] == b"ftyp" {
+        "audio/mp4"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn extension_for(media: &str) -> &'static str {
+    match media {
+        "audio/wav" => "wav",
+        "audio/ogg" => "ogg",
+        "audio/flac" => "flac",
+        "audio/mp4" => "m4a",
+        _ => "mp3",
+    }
+}
 
 fn lower(method: &str) -> String {
     method.to_ascii_lowercase()
@@ -123,6 +204,12 @@ fn input_message(v: Value<'_>, opts: Option<Value<'_>>) -> Result<Msg> {
         for item in json_list(i)? {
             msg.images
                 .push(img_from_json(&item).map_err(Error::expression)?);
+        }
+    }
+    if let Some(f) = opt(opts, "files") {
+        for item in json_list(f)? {
+            msg.files
+                .push(file_from_json(&item).map_err(Error::expression)?);
         }
     }
     Ok(msg)
@@ -480,6 +567,153 @@ impl CfmlModel {
     }
 }
 
+impl CfmlModel {
+    /// `transcribe( pathOrBinary [, options] )`
+    fn transcribe<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
+        let source = arg(args, 0).ok_or_else(|| {
+            Error::expression("transcribe() needs a file path or the audio as binary")
+        })?;
+        let opts = struct_opts(arg(args, 1), "transcribe() options")?;
+        let (data, name) = if source.kind() == abi::ty::BINARY {
+            (source.as_bytes()?.to_vec(), None)
+        } else {
+            let path = source.to_string();
+            let data = std::fs::read(&path).map_err(|e| {
+                Error::expression(format!(
+                    "transcribe() could not read [{path}]: {e} — pass an absolute path (expandPath()) or binary"
+                ))
+            })?;
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string());
+            (data, name)
+        };
+        let filename = opt_str(opts, "filename")
+            .or(name)
+            .unwrap_or_else(|| format!("audio.{}", extension_for(sniff(&data))));
+        let req = TranscribeRequest {
+            data,
+            filename,
+            language: opt_str(opts, "language"),
+            prompt: opt_str(opts, "prompt"),
+            temperature: opt_f64(opts, "temperature")?,
+            params: params_from(opts)?,
+        };
+        let deadline = timeout_of(opts, self.timeout_ms)?;
+        let t = runtime::block_on(
+            self.provider.transcribe(&self.name, req),
+            deadline,
+            "transcribe()",
+        )
+        .map_err(|e| e.to_cfml())?;
+        let s = ctx.strukt();
+        s.put("text", ctx.string(&t.text))?;
+        s.put(
+            "language",
+            t.language
+                .as_deref()
+                .map(|l| ctx.string(l))
+                .unwrap_or_else(|| ctx.null()),
+        )?;
+        s.put(
+            "duration",
+            t.duration
+                .map(|d| ctx.double(d))
+                .unwrap_or_else(|| ctx.null()),
+        )?;
+        s.put("segments", convert::to_cfml(ctx, &Json::Array(t.segments))?)?;
+        s.put("usage", convert::to_cfml(ctx, &t.usage.to_json())?)?;
+        s.put(
+            "model",
+            ctx.string(t.model.as_deref().unwrap_or(&self.name)),
+        )?;
+        if opt_bool(opts, "raw").unwrap_or(false) {
+            s.put("raw", convert::to_cfml(ctx, &t.raw)?)?;
+        }
+        Ok(s)
+    }
+
+    /// `generateImage( prompt [, options] )`
+    fn generate_image<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
+        let prompt = arg(args, 0)
+            .map(|v| v.to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::expression("generateImage() needs a prompt"))?;
+        let opts = struct_opts(arg(args, 1), "generateImage() options")?;
+        let mut req = ImageRequest {
+            prompt,
+            width: opt_u64(opts, "width")?.map(|w| w as u32),
+            height: opt_u64(opts, "height")?.map(|h| h as u32),
+            params: params_from(opts)?,
+            ..ImageRequest::default()
+        };
+        // `size = "1024x1024"`, the spelling OpenAI's API uses.
+        if let Some(size) = opt_str(opts, "size") {
+            let (w, h) = size
+                .split_once(['x', 'X'])
+                .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+                .ok_or_else(|| Error::expression("size is \"WIDTHxHEIGHT\", e.g. \"1024x1024\""))?;
+            req.width = Some(w);
+            req.height = Some(h);
+        }
+        if let Some(i) = opt(opts, "images") {
+            for item in json_list(i)? {
+                req.images
+                    .push(img_from_json(&item).map_err(Error::expression)?);
+            }
+        }
+        let deadline = timeout_of(opts, self.timeout_ms)?;
+        let m = runtime::block_on(
+            self.provider.generate_image(&self.name, req),
+            deadline,
+            "generateImage()",
+        )
+        .map_err(|e| e.to_cfml())?;
+        self.media_result(ctx, "image", m, opts)
+    }
+
+    /// `speak( text [, options] )`
+    fn speak<'a>(&self, ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
+        let text = arg(args, 0)
+            .map(|v| v.to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::expression("speak() needs the text to say"))?;
+        let opts = struct_opts(arg(args, 1), "speak() options")?;
+        let req = SpeechRequest {
+            text,
+            voice: opt_str(opts, "voice").unwrap_or_else(|| "alloy".into()),
+            speed: opt_f64(opts, "speed")?,
+            params: params_from(opts)?,
+        };
+        let deadline = timeout_of(opts, self.timeout_ms)?;
+        let m = runtime::block_on(self.provider.speak(&self.name, req), deadline, "speak()")
+            .map_err(|e| e.to_cfml())?;
+        self.media_result(ctx, "audio", m, opts)
+    }
+
+    fn media_result<'a>(
+        &self,
+        ctx: &'a Ctx,
+        key: &str,
+        m: crate::types::Media,
+        opts: Option<Value<'a>>,
+    ) -> Result<Value<'a>> {
+        let s = ctx.strukt();
+        s.put("mediaType", ctx.string(sniff(&m.data)))?;
+        s.put(key, ctx.binary(&m.data))?;
+        s.put("bytes", ctx.int(m.data.len() as i64))?;
+        s.put("usage", convert::to_cfml(ctx, &m.usage.to_json())?)?;
+        s.put(
+            "model",
+            ctx.string(m.model.as_deref().unwrap_or(&self.name)),
+        )?;
+        if opt_bool(opts, "raw").unwrap_or(false) {
+            s.put("raw", convert::to_cfml(ctx, &m.raw)?)?;
+        }
+        Ok(s)
+    }
+}
+
 fn rig_core_json_in_text(text: &str) -> Option<Json> {
     rig_core::structured_output::json_in_text::<Json>(text).ok()
 }
@@ -523,15 +757,26 @@ impl NativeClass for CfmlModel {
     fn method_params(method: &str) -> Option<&'static str> {
         Some(match lower(method).as_str() {
             "chat" | "embed" => "input,options",
+            "transcribe" => "audio,options",
+            "generateimage" => "prompt,options",
+            "speak" => "text,options",
             "agent" | "name" => "",
             _ => return None,
         })
     }
 
     fn call<'a>(&self, ctx: &'a Ctx, method: &str, args: &[Value<'a>]) -> Result<Value<'a>> {
-        match lower(method).as_str() {
+        let m = lower(method);
+        if m == HANDOFF_METHOD.to_ascii_lowercase() {
+            HANDOFF.with(|h| *h.borrow_mut() = Some((self.chat.clone(), self.defaults.max_tokens)));
+            return Ok(ctx.null());
+        }
+        match m.as_str() {
             "chat" => self.chat(ctx, args),
             "embed" => self.embed(ctx, args),
+            "transcribe" => self.transcribe(ctx, args),
+            "generateimage" => self.generate_image(ctx, args),
+            "speak" => self.speak(ctx, args),
             "name" => Ok(ctx.string(&self.name)),
             "agent" => {
                 let mut state = AgentState {
@@ -546,6 +791,7 @@ impl NativeClass for CfmlModel {
                 state.max_turns = DEFAULT_MAX_TURNS;
                 Ok(ctx.new_object(CfmlAgent {
                     chat: self.chat.clone(),
+                    provider: self.provider.clone(),
                     json_mode_param: self.provider.info().format == Format::OpenAi,
                     state: Mutex::new(state),
                 }))
@@ -568,10 +814,18 @@ enum Stored {
     Path { path: String, method: String },
 }
 
+/// Whether a tool's calls wait for a person.
+enum Approval {
+    No,
+    Always,
+    /// A CFML predicate decides per call, from the call's arguments.
+    When(Kept),
+}
+
 struct AgentTool {
     spec: ToolSpec,
     stored: Stored,
-    needs_approval: bool,
+    approval: Approval,
 }
 
 #[derive(Default)]
@@ -587,12 +841,51 @@ struct AgentState {
     tools: Vec<AgentTool>,
     mcp: Vec<Arc<McpServer>>,
     timeout_ms: u64,
+    /// Hook handlers, (lower-case event, closure), in registration order.
+    hooks: Vec<(String, Kept)>,
+    budget: Budget,
 }
 
 pub struct CfmlAgent {
     chat: Arc<dyn ChatBackend>,
+    provider: Arc<dyn Provider>,
     json_mode_param: bool,
     state: Mutex<AgentState>,
+}
+
+/// `budget()`'s struct, or the `budget` run option.
+fn budget_from(v: Value<'_>, base: &Budget) -> Result<Budget> {
+    if !convert::is_struct(v) {
+        return Err(Error::expression(
+            "a budget is a struct: { tokens, cost, toolCalls }",
+        ));
+    }
+    let o = Some(v);
+    let mut b = base.clone();
+    if let Some(t) = opt_u64(o, "tokens")?.or(opt_u64(o, "totalTokens")?) {
+        b.tokens = Some(t);
+    }
+    if let Some(c) = opt_f64(o, "cost")? {
+        b.cost = Some(c);
+    }
+    if let Some(n) = opt_u64(o, "toolCalls")? {
+        b.tool_calls = Some(n);
+    }
+    Ok(b)
+}
+
+/// The canonical spelling of a hook event, or an error naming the known ones.
+fn hook_event(name: &str) -> Result<&'static str> {
+    HOOK_EVENTS
+        .iter()
+        .find(|e| e.eq_ignore_ascii_case(name))
+        .copied()
+        .ok_or_else(|| {
+            Error::expression(format!(
+                "unknown hook event [{name}] — expected one of {}",
+                HOOK_EVENTS.join(", ")
+            ))
+        })
 }
 
 impl CfmlAgent {
@@ -635,7 +928,7 @@ impl CfmlAgent {
             ));
         }
         let mut stored = Stored::None;
-        let mut needs_approval = false;
+        let mut approval = Approval::No;
         if let Some(extra) = arg(args, 3) {
             if convert::is_function(extra) {
                 stored = Stored::Closure(Kept::keep(ctx, extra)?);
@@ -646,7 +939,11 @@ impl CfmlAgent {
                     }
                     stored = Stored::Closure(Kept::keep(ctx, h)?);
                 }
-                needs_approval = opt_bool(Some(extra), "needsApproval").unwrap_or(false);
+                approval = match opt(Some(extra), "needsApproval") {
+                    Some(f) if convert::is_function(f) => Approval::When(Kept::keep(ctx, f)?),
+                    Some(b) if b.is_true() => Approval::Always,
+                    _ => Approval::No,
+                };
             } else {
                 return Err(Error::expression(
                     "tool()'s fourth argument is a function or { handler, needsApproval }",
@@ -660,7 +957,7 @@ impl CfmlAgent {
                 parameters,
             },
             stored,
-            needs_approval,
+            approval,
         });
         Ok(())
     }
@@ -721,13 +1018,18 @@ impl CfmlAgent {
             self.add_tool(AgentTool {
                 spec: t.spec,
                 stored,
-                needs_approval: needs,
+                approval: if needs {
+                    Approval::Always
+                } else {
+                    Approval::No
+                },
             });
         }
         Ok(())
     }
 
-    /// The terminals: run, stream and resume share this.
+    /// The terminals: run, stream, resume and step share this.
+    #[allow(clippy::too_many_arguments)]
     fn execute<'a>(
         &self,
         ctx: &'a Ctx,
@@ -736,6 +1038,7 @@ impl CfmlAgent {
         decisions: HashMap<String, Decision>,
         opts: Option<Value<'a>>,
         on_delta: Option<Value<'a>>,
+        step: bool,
     ) -> Result<Value<'a>> {
         let run_tools = match opt(opts, "tools") {
             Some(t) if convert::is_struct(t) => Some(t),
@@ -748,7 +1051,7 @@ impl CfmlAgent {
         };
         // Build everything from the state, then let the lock go BEFORE the
         // run: a tool may call back into this same agent.
-        let (spec, impls) = {
+        let spec = {
             let st = self.state();
             let mut impls: HashMap<String, ToolImpl<'a>> = HashMap::new();
             let mut instances: HashMap<String, Value<'a>> = HashMap::new();
@@ -790,9 +1093,50 @@ impl CfmlAgent {
                 };
                 impls.insert(t.spec.name.clone(), imp);
             }
+            // Hooks: the agent's, then any given to this run, in order.
+            let mut hooks: HashMap<String, Vec<Value<'a>>> = HashMap::new();
+            for (event, k) in &st.hooks {
+                hooks.entry(event.clone()).or_default().push(k.value(ctx));
+            }
+            if let Some(h) = opt(opts, "hooks") {
+                if !convert::is_struct(h) {
+                    return Err(Error::expression(
+                        "run()'s hooks option is a struct of event = function (or an array of them)",
+                    ));
+                }
+                for k in h.keys()? {
+                    let event = hook_event(k)?.to_ascii_lowercase();
+                    let v = h.key(k);
+                    let fns = if v.kind() == abi::ty::ARRAY {
+                        v.to_vec()?
+                    } else {
+                        vec![v]
+                    };
+                    for f in fns {
+                        if !convert::is_function(f) {
+                            return Err(Error::expression(format!("hooks.{k} must be a function")));
+                        }
+                        hooks.entry(event.clone()).or_default().push(f);
+                    }
+                }
+            }
+            let mut predicates: HashMap<String, Value<'a>> = HashMap::new();
+            for t in &st.tools {
+                if let Approval::When(k) = &t.approval {
+                    predicates.insert(t.spec.name.clone(), k.value(ctx));
+                }
+            }
+            let hook_names: HashSet<String> = hooks.keys().cloned().collect();
+            let streamed_hooks = STREAM_EVENTS.iter().any(|e| hook_names.contains(*e));
+            let budget = match opt(opts, "budget") {
+                Some(b) => budget_from(b, &st.budget)?,
+                None => st.budget.clone(),
+            };
+            let stop = StopFlag::default();
             let on_max = opt_str(opts, "onMaxTurns").unwrap_or_else(|| "error".into());
             let spec = RunSpec {
                 chat: self.chat.clone(),
+                provider: Some(self.provider.clone()),
                 system: st.instructions.clone(),
                 history,
                 input,
@@ -801,9 +1145,10 @@ impl CfmlAgent {
                 needs_approval: st
                     .tools
                     .iter()
-                    .filter(|t| t.needs_approval)
+                    .filter(|t| matches!(t.approval, Approval::Always))
                     .map(|t| t.spec.name.clone())
                     .collect(),
+                approval_when: predicates.keys().cloned().collect(),
                 remote: st
                     .mcp
                     .iter()
@@ -815,19 +1160,31 @@ impl CfmlAgent {
                 params: st.params.clone(),
                 options: st.options.clone(),
                 output: st.output.clone(),
-                max_turns: opt_u64(opts, "maxTurns")?
-                    .map(|n| n as u32)
-                    .unwrap_or(st.max_turns)
-                    .max(1),
-                stream: on_delta.is_some(),
+                max_turns: if step {
+                    u32::MAX
+                } else {
+                    opt_u64(opts, "maxTurns")?
+                        .map(|n| n as u32)
+                        .unwrap_or(st.max_turns)
+                        .max(1)
+                },
+                stream: on_delta.is_some() || streamed_hooks,
+                deltas: on_delta.is_some(),
                 return_at_max_turns: on_max.eq_ignore_ascii_case("return"),
                 json_mode_param: self.json_mode_param,
+                hooks: hook_names,
+                budget,
+                step,
+                stop: stop.clone(),
             };
-            (spec, impls)
+            (spec, impls, hooks, predicates, stop)
         };
+        let (spec, impls, hooks, predicates, stop) = spec;
         let deadline = timeout_of(opts, self.state().timeout_ms)?;
-        let outcome = Bridge::new(ctx, impls, on_delta).drive(spec, deadline)?;
-        bridge::outcome_to_cfml(ctx, &outcome, opt_bool(opts, "raw").unwrap_or(false))
+        let outcome = Bridge::new(ctx, impls, on_delta)
+            .with_hooks(hooks, predicates, stop)
+            .drive(spec, deadline)?;
+        bridge::outcome_to_cfml(ctx, &outcome, opt_bool(opts, "raw").unwrap_or(false), step)
     }
 
     fn describe<'a>(&self, ctx: &'a Ctx) -> Result<Value<'a>> {
@@ -840,7 +1197,11 @@ impl CfmlAgent {
                     "name": t.spec.name,
                     "description": t.spec.description,
                     "parameters": t.spec.parameters,
-                    "needsApproval": t.needs_approval,
+                    "needsApproval": match &t.approval {
+                        Approval::No => Json::Bool(false),
+                        Approval::Always => Json::Bool(true),
+                        Approval::When(_) => Json::from("function"),
+                    },
                     "implementation": match &t.stored {
                         Stored::None => "run()".to_string(),
                         Stored::Closure(_) => "closure".to_string(),
@@ -860,9 +1221,25 @@ impl CfmlAgent {
             "tools": tools,
             "mcp": st.mcp.iter().map(|m| m.url().to_string()).collect::<Vec<_>>(),
             "timeout": st.timeout_ms,
+            "hooks": st.hooks.iter().map(|(e, _)| {
+                HOOK_EVENTS.iter().find(|h| h.eq_ignore_ascii_case(e)).copied().unwrap_or("")
+            }).collect::<Vec<_>>(),
+            "budget": serde_json::json!({ "tokens": st.budget.tokens, "cost": st.budget.cost,
+                "toolCalls": st.budget.tool_calls }),
         });
         convert::to_cfml(ctx, &d)
     }
+}
+
+/// A string that holds stored messages (`serializeJSON( result.messages )`)
+/// rather than a prompt.
+fn looks_like_json(v: Value<'_>) -> bool {
+    // A prompt may start with "[" too, so it has to parse as an array.
+    v.as_str()
+        .ok()
+        .filter(|s| s.trim_start().starts_with('['))
+        .and_then(|s| serde_json::from_str::<Json>(s).ok())
+        .is_some_and(|j| j.is_array())
 }
 
 /// `resume()`'s input: a string, nothing, or `{ approve, deny, reason, content }`.
@@ -960,6 +1337,10 @@ impl NativeClass for CfmlAgent {
             "run" => "input,options",
             "stream" => "input,onDelta,options",
             "resume" => "messages,input,options",
+            "step" => "messages,input,options",
+            "on" => "event,handler",
+            "off" => "event",
+            "budget" => "limits",
             "describe" => "",
             _ => return None,
         })
@@ -1124,7 +1505,7 @@ impl NativeClass for CfmlAgent {
                     None => Vec::new(),
                 };
                 let msg = input_message(input, opts)?;
-                self.execute(ctx, history, Some(msg), HashMap::new(), opts, None)
+                self.execute(ctx, history, Some(msg), HashMap::new(), opts, None, false)
             }
             "stream" => {
                 let input =
@@ -1147,15 +1528,23 @@ impl NativeClass for CfmlAgent {
                     HashMap::new(),
                     opts,
                     Some(on_delta),
+                    false,
                 )
             }
-            "resume" => {
-                let messages = arg(args, 0)
-                    .ok_or_else(|| Error::expression("resume() needs the stored messages"))?;
-                let history = bridge::messages_from_cfml(messages)?;
+            "resume" | "step" => {
+                let step = lower(method) == "step";
+                // step( "prompt" ) starts a conversation; step( messages [, input] )
+                // continues one, exactly as resume() does.
+                let (history, input_arg) = match arg(args, 0) {
+                    Some(v) if step && v.kind() == abi::ty::STRING && !looks_like_json(v) => {
+                        (Vec::new(), Some(v))
+                    }
+                    Some(v) => (bridge::messages_from_cfml(v)?, arg(args, 1)),
+                    None if step => (Vec::new(), arg(args, 1)),
+                    None => return Err(Error::expression("resume() needs the stored messages")),
+                };
                 let opts = struct_opts(arg(args, 2), "resume() options")?;
-                let (input, mut decisions, approve_all, deny_all) =
-                    resume_input(arg(args, 1), opts)?;
+                let (input, mut decisions, approve_all, deny_all) = resume_input(input_arg, opts)?;
                 // Blanket decisions cover the calls of the last assistant
                 // turn that a per-id decision did not.
                 if let Some(last) = history.iter().rev().find(|m| m.role == Role::Assistant) {
@@ -1170,7 +1559,40 @@ impl NativeClass for CfmlAgent {
                     }
                 }
                 let on_delta = opt(opts, "onDelta").filter(|f| convert::is_function(*f));
-                self.execute(ctx, history, input, decisions, opts, on_delta)
+                self.execute(ctx, history, input, decisions, opts, on_delta, step)
+            }
+            "on" => {
+                let event = hook_event(&arg(args, 0).map(|v| v.to_string()).unwrap_or_default())?;
+                let f = arg(args, 1)
+                    .filter(|f| convert::is_function(*f))
+                    .ok_or_else(|| {
+                        Error::expression(format!("on( \"{event}\", … ) needs a function"))
+                    })?;
+                let kept = Kept::keep(ctx, f)?;
+                self.state().hooks.push((event.to_ascii_lowercase(), kept));
+                Ok(ctx.this())
+            }
+            "off" => {
+                let mut st = self.state();
+                match arg(args, 0)
+                    .map(|v| v.to_string())
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(e) => {
+                        let e = hook_event(&e)?.to_ascii_lowercase();
+                        st.hooks.retain(|(h, _)| *h != e);
+                    }
+                    None => st.hooks.clear(),
+                }
+                Ok(ctx.this())
+            }
+            "budget" => {
+                let v = arg(args, 0).ok_or_else(|| {
+                    Error::expression("budget() needs a struct: { tokens, cost, toolCalls }")
+                })?;
+                let b = budget_from(v, &Budget::default())?;
+                self.state().budget = b;
+                Ok(ctx.this())
             }
             "describe" => self.describe(ctx),
             other => Err(Error::new(format!("AIAgent has no method [{other}]"))),
