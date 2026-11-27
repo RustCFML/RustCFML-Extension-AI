@@ -712,13 +712,19 @@ impl CfmlAgent {
 }
 
 /// `resume()`'s input: a string, nothing, or `{ approve, deny, reason, content }`.
-fn resume_input(v: Option<Value<'_>>, opts: Option<Value<'_>>) -> Result<(Option<Msg>, HashMap<String, Decision>, bool)> {
+/// Returns the new user message (if any), per-call decisions, and blanket
+/// decisions: approve every open call, or deny every open call with a reason.
+#[allow(clippy::type_complexity)]
+fn resume_input(
+    v: Option<Value<'_>>,
+    opts: Option<Value<'_>>,
+) -> Result<(Option<Msg>, HashMap<String, Decision>, bool, Option<String>)> {
     let mut decisions = HashMap::new();
     let mut approve_all = false;
-    let Some(v) = v else { return Ok((None, decisions, false)) };
+    let Some(v) = v else { return Ok((None, decisions, false, None)) };
     if !convert::is_struct(v) {
         let s = v.to_string();
-        return Ok(((!s.is_empty()).then(|| Msg::user(s)), decisions, false));
+        return Ok(((!s.is_empty()).then(|| Msg::user(s)), decisions, false, None));
     }
     let o = Some(v);
     let reason = opt_str(o, "reason").unwrap_or_else(|| "The user declined this tool call.".into());
@@ -736,7 +742,7 @@ fn resume_input(v: Option<Value<'_>>, opts: Option<Value<'_>>) -> Result<(Option
     for id in approved {
         decisions.insert(id, Decision::Approve);
     }
-    let (_, denied) = ids("deny")?;
+    let (deny_all, denied) = ids("deny")?;
     for id in denied {
         decisions.insert(id, Decision::Deny(reason.clone()));
     }
@@ -752,7 +758,7 @@ fn resume_input(v: Option<Value<'_>>, opts: Option<Value<'_>>) -> Result<(Option
         }
         None => None,
     };
-    Ok((msg, decisions, approve_all))
+    Ok((msg, decisions, approve_all, deny_all.then_some(reason)))
 }
 
 impl NativeClass for CfmlAgent {
@@ -930,11 +936,15 @@ impl NativeClass for CfmlAgent {
                 let messages = arg(args, 0).ok_or_else(|| Error::expression("resume() needs the stored messages"))?;
                 let history = bridge::messages_from_cfml(messages)?;
                 let opts = struct_opts(arg(args, 2), "resume() options")?;
-                let (input, mut decisions, approve_all) = resume_input(arg(args, 1), opts)?;
-                if approve_all {
-                    if let Some(last) = history.iter().rev().find(|m| m.role == Role::Assistant) {
-                        for c in &last.tool_calls {
+                let (input, mut decisions, approve_all, deny_all) = resume_input(arg(args, 1), opts)?;
+                // Blanket decisions cover the calls of the last assistant
+                // turn that a per-id decision did not.
+                if let Some(last) = history.iter().rev().find(|m| m.role == Role::Assistant) {
+                    for c in &last.tool_calls {
+                        if approve_all {
                             decisions.entry(c.id.clone()).or_insert(Decision::Approve);
+                        } else if let Some(reason) = &deny_all {
+                            decisions.entry(c.id.clone()).or_insert_with(|| Decision::Deny(reason.clone()));
                         }
                     }
                 }
