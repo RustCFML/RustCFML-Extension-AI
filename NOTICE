@@ -1,0 +1,15 @@
+rustcfml-rig
+Copyright 2026 RustCFML Team
+
+This product is licensed under the MIT License (see LICENSE).
+
+It STATICALLY LINKS Rig (https://github.com/0xPlaygrounds/rig), MIT licensed,
+copyright Playgrounds Analytics Inc., and through it and alongside it the
+Rust crates listed in THIRD-PARTY.txt — among them tokio, reqwest, hyper,
+rustls and ring (Apache-2.0 / ISC, with code derived from BoringSSL and
+OpenSSL), and the rmcp MCP client. Their notices and licence texts are
+reproduced in full in THIRD-PARTY.txt, which is packaged inside every `.rcx`
+alongside this file.
+
+This product is built against RustCFML (https://github.com/RustCFML/RustCFML),
+copyright the RustCFML Team, MIT licensed.
