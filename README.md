@@ -1,10 +1,38 @@
-# RustCFML Rig extension
+# RustCFML Extension: Rig
 
-Chat models, embeddings and tool-using agents from CFML, on any
-OpenAI-compatible endpoint, on Anthropic and Gemini natively, and on every
-vendor [Rig](https://github.com/0xPlaygrounds/rig) knows by name.
+Chat models, embeddings and tool-using agents for
+[RustCFML](https://github.com/RustCFML/RustCFML), backed by
+[Rig](https://github.com/0xPlaygrounds/rig): a fluent `AI()` API that works with
+any OpenAI-compatible endpoint, with Anthropic and Gemini in their own formats,
+and with every vendor Rig knows by name. It is delivered as a
+[**`.rcx` extension**](https://github.com/RustCFML/RustCFML/blob/main/docs/extensions.md)
+that you install into a stock engine.
 
 ![Static Badge](https://img.shields.io/badge/RustCFML-Powered-orange?labelColor=orange&color=grey)
+
+> **Status: the whole surface works and is tested. No release has been published yet.**
+>
+> * **Models:**
+>   * `chat()` with usage, reasoning and citations;
+>   * `embed()` with chosen dimensions;
+>   * `transcribe()`, `generateImage()` and `speak()`;
+>   * files attached to messages, and `rigLoad()` for text and PDFs.
+> * **Agents:**
+>   * tools from CFML closures or a component's methods, and MCP servers;
+>   * structured output validated against a JSON schema;
+>   * streaming;
+>   * lifecycle hooks that can change, retry, deny or stop any step;
+>   * budgets for tokens, cost and tool calls;
+>   * approval gates, and `resume()` from stored messages, so a run can wait
+>     days for a person;
+>   * step-by-step runs.
+> * **Examples:** [every example Rig ships](examples/README.md), ported to CFML
+>   (61 runnable files), with a runner that executes all of them.
+>
+> Tested against a fake provider (113 CFML checks, a cross-request check,
+> 42 Rust unit tests, and all 61 examples). The 48 examples that chat have also
+> run against a live OpenAI-compatible server. What has *not* been run against a
+> real provider is listed under [Notes and limits](#notes-and-limits).
 
 ```cfml
 ai = AI( "openai-compatible", { baseUrl = "http://localhost:11434/v1" } );   // Ollama, vLLM, LM Studio, …
@@ -24,37 +52,128 @@ writeOutput( result.text );          // the answer
 writeDump( result.toolCalls );       // what it called, with what, and how long it took
 ```
 
-Built on Rig 0.47.1, wrapped behind the extension's own types: nothing in
-this API is a Rig type, so a Rig upgrade does not change your code.
+## What Rig is, and why it is the backend
 
-## Install
+[Rig](https://github.com/0xPlaygrounds/rig) is the most established Rust
+library for building on language models, with an active community and a long
+release history. It owns the parts that are tedious
+and easy to get subtly wrong: each provider's wire format, streaming, tool-call
+encoding, usage accounting and model catalogues. That leaves this extension to
+own only the CFML API. Rig is the right base for three reasons:
 
-There is no published release yet. Build it (below), then:
+* **One library, almost every model.** Rig talks to about 30 vendors directly:
+  OpenAI, Anthropic, Gemini, Mistral, DeepSeek, Groq, xAI, OpenRouter, Ollama,
+  llama.cpp and more. It also talks to anything that speaks the OpenAI API at a
+  URL you give it: vLLM, LM Studio, LiteLLM, or a gateway of your own. Chat and
+  embeddings can come from different servers.
+* **Provider features are not flattened away.** Claude's citations and prompt
+  caching, models' separate reasoning, cache-read and cache-write token counts,
+  and provider-specific parameters all come through. A common-denominator client
+  would drop exactly the features that make answers accurate and cheap.
+* **It is pure Rust and MIT-licensed.** There is no Python sidecar or HTTP
+  proxy to run. TLS is rustls on ring, so building needs no C toolchain.
+
+### How this extension uses it
+
+```
+   CFML request thread                    extension service thread (tokio)
+   ───────────────────                    ────────────────────────────────
+   agent.run( input )      ── run ──→      our agent loop
+        │  waits                              │
+        │                                     ├─→ Rig model wire ─→ provider HTTP
+        │                                     │      (chat, stream, embed, …)
+        ◀── tool call / hook ──                │
+   your closure or component                  │
+   method runs HERE, in your                  │
+   request, with its scopes                   │
+        ── result ──→                         ▼
+        ◀───────────── result struct ──  finished, failed or paused
+```
+
+A few properties follow from that shape, and they are why the design is what it
+is:
+
+1. **Your tools run in your request.** The model's network I/O happens on the
+   extension's thread. Each tool call and each hook comes back to the CFML
+   thread that called `run()`, so it sees that request's scopes, locks and
+   datasource. A tool that throws becomes an error the model can read, not a
+   crashed run.
+2. **Rig is an implementation detail.** It is pinned to an exact version
+   (0.47.1) and named in one file (`src/backend/rig.rs`). Nothing in the CFML
+   API is a Rig type, so a Rig upgrade does not change your code.
+3. **Conversations are data.** `messages` are plain structs that survive
+   `serializeJSON()`. A run can stop for approval, be stored, and be continued
+   from another request, or after a restart, with `resume()`.
+4. **Keys stay inside the provider object.** They are read from options or the
+   vendor's environment variable, and never appear in `info()`, error messages
+   or `messages`.
+5. **Every wait has a deadline.** A slow model or a wedged server raises a
+   catchable `rig.timeout` rather than hanging the request.
+
+## Installing it
+
+This is a **`.rcx` extension**: precompiled Rust that a *stock* `rustcfml`
+binary loads at start-up. You don't rebuild the engine or need a toolchain on
+the server.
+
+No release has been published yet. Once it has, take the file for **your
+platform** from the releases page (one of
+`rig-<version>-{macos-aarch64,linux-x86_64,linux-aarch64,windows-x86_64}.rcx`)
+and install it:
 
 ```sh
-rustcfml ext install rig-0.1.0.rcx --user
+rustcfml ext install rig-0.1.0-linux-x86_64.rcx --user
 rustcfml ext list
 ```
 
-…or drop the `.rcx` into your application's `extensions/` directory. It is
-about 6.5 MB per platform. Requires RustCFML v0.752.0 or newer (extension tier
-3: it calls CFML closures and component methods).
+…or drop it into your application's `extensions/` directory and check it into
+the project. Each file is about 6.5 MB and holds one platform's library. See
+[RustCFML's extension guide](https://github.com/RustCFML/RustCFML/blob/main/docs/extensions.md#installing-one)
+for `--user` versus `--dir` and where extensions are found.
 
-New to `.rcx` extensions? The engine documentation covers
-[installing one](https://github.com/RustCFML/RustCFML/blob/main/docs/extensions.md#installing-one).
+Requires **RustCFML v0.752.0 or newer**: extension tier 3, so that it can call
+CFML closures and component methods.
 
-## Building
+## Building it
 
 ```sh
-rustcfml ext build .
+rustcfml ext build .                      # produces rig-0.1.0.rcx for THIS platform
 rustcfml ext install rig-0.1.0.rcx --user
-./tests/run.sh
+./tests/run.sh                            # the API, against the fake provider
+./tests/examples.sh                       # every example, against the fake provider
 ```
 
-`rust-toolchain.toml` pins Rust 1.100.0 (rig-core needs 1.97.1 or newer).
-The crate uses the RustCFML module wrapper from a sibling checkout
-(`../RustCFML/crates/rustcfml-module`). A plain `cargo build` leaves the
-installed `.rcx` stale; always go through `rustcfml ext build`.
+`rust-toolchain.toml` pins Rust 1.100.0, because rig-core needs 1.97.1 or newer.
+A plain `cargo build` leaves the installed `.rcx` stale, so always go through
+`rustcfml ext build`.
+
+The only RustCFML dependency is the `rustcfml-module` wrapper. It is not on
+crates.io yet, so it is a **path dependency**, and building needs a RustCFML
+checkout beside this one:
+
+```
+some-dir/
+  RustCFML/                   # git clone, v0.752.0 or later
+  RustCFML-Extension-RIG/     # this repo
+```
+
+Only the sibling's name matters, because the dependency is
+`../RustCFML/crates/rustcfml-module`.
+
+## Examples
+
+[examples/README.md](examples/README.md) maps every example in Rig's repository
+to a CFML file of the same name. Each is marked ported, ported with
+differences, or not applicable (Rust-only examples such as `enum_dispatch` or
+the in-process Candle models), with the reason. The index covers prompt
+chaining, routing, orchestrators, evaluator-optimiser loops, debates,
+extraction, RAG with an in-memory or MariaDB `VECTOR` index, human-in-the-loop
+and durable approvals, hooks, budgets, stepping, MCP, streaming and media.
+They all read their provider from `RIG_*` environment variables:
+
+```sh
+RIG_BASE_URL=http://localhost:11434/v1 RIG_MODEL=qwen3:4b rustcfml examples/agent_with_tools.cfm
+```
 
 ## Entry points
 
@@ -64,9 +183,6 @@ rigLoad( pathOrGlob [, options] ) // files read for a model's context, PDFs as t
 rigVersion()                      // { extension, rig, formats, vendors, mcp, hooks }
 isAIObject( value )               // true for AI, AIModel and AIAgent objects
 ```
-
-[Examples](examples/README.md): every example Rig ships, ported to CFML, and
-`./tests/examples.sh` to run them all against the fake provider.
 
 
 `providerOrRef` is one of:
@@ -612,6 +728,15 @@ Every failure is a catchable CFML error with a type:
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). The `.rcx` statically links Rig and other
-crates under their own licences; [THIRD-PARTY.txt](THIRD-PARTY.txt) (generated
-by `./scripts/gen-licenses.sh`) and [NOTICE](NOTICE) ship inside it.
+This extension's own code is **MIT**: see [LICENSE](LICENSE).
+
+It is a thin layer over other people's work. **Rig** (© Playgrounds Analytics
+Inc., MIT) does the talking to models, and **RustCFML** (© the RustCFML Team,
+MIT) is the engine it plugs into.
+
+A built `.rcx` statically links Rig and the crates it depends on, so it carries
+their notice obligations. [THIRD-PARTY.txt](THIRD-PARTY.txt) reproduces every
+one of them. It is generated from the resolved dependency graph
+(`./scripts/gen-licenses.sh`) and is **packaged inside the archive**, together
+with [NOTICE](NOTICE) and the licence, so the attribution travels with the
+library rather than staying behind in this repository.
