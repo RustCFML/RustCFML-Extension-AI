@@ -65,6 +65,9 @@ rigVersion()                      // { extension, rig, formats, vendors, mcp, ho
 isAIObject( value )               // true for AI, AIModel and AIAgent objects
 ```
 
+[Examples](examples/README.md): every example Rig ships, ported to CFML, and
+`./tests/examples.sh` to run them all against the fake provider.
+
 
 `providerOrRef` is one of:
 

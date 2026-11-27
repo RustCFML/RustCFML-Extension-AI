@@ -1,0 +1,78 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 9 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 437 >>
+stream
+BT /F1 12 Tf 72 740 Td 16 TL
+(Page 1: What Rig is) Tj T*
+() Tj T*
+(Rig is a Rust library for building applications on large language models. It) Tj T*
+(gives one API over many providers: chat models, embeddings, tools and agents. A) Tj T*
+(provider is configured once, and models are named on it. The same agent code) Tj T*
+(runs against OpenAI, Anthropic, Gemini or any OpenAI-compatible server such as) Tj T*
+(vLLM or Ollama.) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 9 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 471 >>
+stream
+BT /F1 12 Tf 72 740 Td 16 TL
+(Page 2: The CFML extension) Tj T*
+() Tj T*
+(The RustCFML Rig extension wraps Rig behind CFML objects. AI\(\) returns a) Tj T*
+(provider, model\(\) a model, and agent\(\) a builder whose run\(\), stream\(\), resume\(\)) Tj T*
+(and step\(\) drive a tool-using loop. Tools are CFML closures or component) Tj T*
+(methods. Hooks run CFML at each point of the loop: before a model call, after) Tj T*
+(it, before and after each tool call.) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> >>
+endobj
+8 0 obj
+<< /Length 440 >>
+stream
+BT /F1 12 Tf 72 740 Td 16 TL
+(Page 3: Retrieval) Tj T*
+() Tj T*
+(Retrieval-augmented generation embeds documents, finds the ones nearest a) Tj T*
+(question by cosine similarity, and gives them to the model as context. The) Tj T*
+(examples keep the vectors in a small CFML component, and one example stores them) Tj T*
+(in a MariaDB VECTOR column instead. The second page of this document describes) Tj T*
+(the extension's objects.) Tj T*
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000000741 00000 n 
+0000000867 00000 n 
+0000001389 00000 n 
+0000001515 00000 n 
+0000002006 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+2103
+%%EOF

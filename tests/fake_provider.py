@@ -59,7 +59,11 @@ plausible model instead, deterministically:
   * embeddings are bags of hashed words, so texts that share words are near
     each other and vector search finds the relevant document;
   * a prompt naming `default_api` gets a call to that legacy name, as Gemini
-    sometimes emits.
+    sometimes emits;
+  * the first prompt asking "What is a rate limit?" gets a 429 with
+    Retry-After, so the retry example has something to retry;
+  * Gemini's :countTokens counts words, and POST /examples/jev/v1/systemone
+    plays typesafe.ai's Jev, answering each question with a distribution.
 
 Every reply reports usage 10 in / 5 out, so summed usage is checkable.
 """
@@ -111,7 +115,8 @@ def synth(schema, text, nums, key="", for_tool=False):
             options = [o for o in schema[alt] if o.get("type") != "null"] or schema[alt]
             return synth(options[0], text, nums, key, for_tool)
     if "enum" in schema and schema["enum"]:
-        return schema["enum"][0]
+        named = [v for v in schema["enum"] if isinstance(v, str) and v.lower() in text.lower()]
+        return (named or schema["enum"])[0]
     if "const" in schema:
         return schema["const"]
     t = schema.get("type")
@@ -260,6 +265,7 @@ def answer(script, tools, structured_channel):
 
 HEADERS = {}
 OUTPUT_TOOL = ["final_result"]
+RATE_LIMITED = []
 
 
 def schema_in(system):
@@ -351,6 +357,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(WAV, "audio/wav")
         if path.endswith("/v1beta/interactions"):
             return self.gemini_speech(body)
+        if ":countTokens" in path:
+            words = sum(len(p.get("text", "").split()) for c in body.get("contents", []) for p in c.get("parts", []))
+            return self.send_json(200, {"totalTokens": words})
+        if path.endswith("/jev/v1/systemone"):
+            return self.jev(body)
         if ":batchEmbedContents" in path:
             return self.gemini_embed(body)
         if ":generateContent" in path or ":streamGenerateContent" in path:
@@ -389,6 +400,25 @@ class Handler(BaseHTTPRequestHandler):
                           "segments": [{"id": 0, "start": 0.0, "end": 1.5, "text": text}]})
         self.send_json(200, reply)
 
+    def jev(self, body):
+        """typesafe.ai's Jev: a distribution per question, deterministically."""
+        answers = {}
+        for qid, q in (body.get("questions") or {}).items():
+            kind = q.get("type")
+            if kind == "choice":
+                labels = list((q.get("criteria") or {}).keys()) or ["unknown"]
+                probs = {l: round(0.1 / max(len(labels) - 1, 1), 4) for l in labels}
+                probs[labels[0]] = 0.9
+                answers[qid] = {"type": "choice", "choice": labels[0], "probabilities": probs, "confidence": 0.8}
+            elif kind == "score":
+                rubric = q.get("criteria") or []
+                probs = {str(i): (0.7 if i == 1 else round(0.3 / max(len(rubric) - 1, 1), 4)) for i in range(len(rubric))}
+                answers[qid] = {"type": "score", "score": 1.2, "probabilities": probs, "legend": rubric, "confidence": 0.6}
+            else:
+                answers[qid] = {"type": "noul", "noul": 0.3}
+        self.send_json(200, {"model": body.get("model", "jev-latest"), "answers": answers,
+                             "usage": {"input_tokens": 40, "output_tokens": 3}})
+
     def gemini_speech(self, body):
         self.send_json(200, {"id": "interaction-fake", "status": "completed", "model": body.get("model"),
                              "steps": [{"type": "model_output", "content": [
@@ -406,6 +436,10 @@ class Handler(BaseHTTPRequestHandler):
         rf = body.get("response_format") or {}
         if script.has("[[auth]]"):
             return self.send_json(401, {"error": {"message": "invalid api key", "type": "invalid_request_error"}})
+        if self.examples and "What is a rate limit?" in script.last_user and not RATE_LIMITED:
+            RATE_LIMITED.append(True)
+            return self.send_json(429, {"error": {"message": "Rate limit reached. Please try again in 1s."}},
+                                  {"Retry-After": "1"})
         if script.has("[[reject-schema]]") and rf.get("type") == "json_schema":
             return self.send_json(400, {"error": {"message": "response_format json_schema is not supported by this server"}})
         if script.has("[[route]]"):
