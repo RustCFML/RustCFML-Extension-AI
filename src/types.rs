@@ -514,11 +514,18 @@ impl ErrorKind {
 pub struct AiError {
     pub kind: ErrorKind,
     pub message: String,
+    /// The HTTP status the provider answered with, when it answered.
+    pub status: Option<u16>,
 }
 
 impl AiError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> AiError {
-        AiError { kind, message: message.into() }
+        AiError { kind, message: message.into(), status: None }
+    }
+
+    pub fn with_status(mut self, status: Option<u16>) -> AiError {
+        self.status = status;
+        self
     }
 
     pub fn config(message: impl Into<String>) -> AiError {

@@ -151,7 +151,7 @@ impl RigProvider {
             ));
         }
 
-        let mut api = "chat".to_string();
+        let api: String;
         match &mut config {
             ProviderConfig::OpenAi(c) => {
                 if let Some(a) = &spec.api {
@@ -756,7 +756,7 @@ fn map_err(label: &str, e: ProviderError) -> AiError {
         ErrorKind::Connection => format!("could not reach the {label}: {detail}"),
         _ => format!("{label} failed: {detail}"),
     };
-    AiError::new(kind, message)
+    AiError::new(kind, message).with_status(status)
 }
 
 #[cfg(test)]
@@ -848,4 +848,11 @@ mod tests {
         let rig = to_rig_messages(&[Msg::user("q"), m]).unwrap();
         assert!(matches!(&rig[1], Message::Assistant(a) if a.text() == "hello"));
     }
+}
+
+/// Every vendor/format selection this build of Rig can configure.
+pub fn vendors() -> Vec<String> {
+    let mut v: Vec<String> = ProviderId::all().map(|id| id.to_string()).collect();
+    v.push("openai-compatible/openai".into());
+    v
 }

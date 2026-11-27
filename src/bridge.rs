@@ -1,0 +1,233 @@
+//! The CFML half of a run.
+//!
+//! The thread that called `run()` holds the only live `Ctx`, and a `Ctx` is
+//! `!Send`: CFML can be called from this thread and no other. So this thread
+//! starts the loop on the service thread and then waits on a channel, doing
+//! whatever the loop asks — run a tool, hand a delta to `onDelta` — until the
+//! loop reports `Done` or the deadline passes. Nothing here ever blocks
+//! without a timeout.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use rustcfml_module::{abi, Ctx, Error, Result, Value};
+use serde_json::Value as Json;
+
+use crate::agent::{self, Event, RunOutcome, RunSpec, ToolOutcome};
+use crate::convert;
+use crate::runtime;
+use crate::types::{AiError, ErrorKind, ToolCall};
+
+/// Where a tool's implementation lives for the duration of one run.
+pub enum ToolImpl<'a> {
+    /// A closure or UDF.
+    Fn(Value<'a>),
+    /// A method of a component instance.
+    Method { target: Value<'a>, method: String },
+}
+
+/// The CFML helper that calls a tool inside `try`/`catch`.
+///
+/// It has to be CFML. When CFML re-entered from an extension throws, the
+/// engine stages that error and raises it when the extension call returns —
+/// even if the extension handled the failure and carried on. A tool that
+/// throws must become a tool error the model sees, not the end of the run,
+/// so the exception has to be caught on the CFML side of the boundary.
+const INVOKER: &str = "rig.Invoker";
+
+pub struct Bridge<'a> {
+    ctx: &'a Ctx,
+    tools: HashMap<String, ToolImpl<'a>>,
+    on_delta: Option<Value<'a>>,
+    invoker: Option<Value<'a>>,
+}
+
+impl<'a> Bridge<'a> {
+    pub fn new(ctx: &'a Ctx, tools: HashMap<String, ToolImpl<'a>>, on_delta: Option<Value<'a>>) -> Self {
+        Bridge { ctx, tools, on_delta, invoker: None }
+    }
+
+    /// Run the agent loop to completion, servicing it from this thread.
+    pub fn drive(mut self, spec: RunSpec, deadline: Duration) -> Result<RunOutcome> {
+        let (tx, rx) = channel::<Event>();
+        let handle = runtime::handle().map_err(|e| e.to_cfml())?;
+        let task = handle.spawn(agent::run(spec, tx));
+        let started = Instant::now();
+        loop {
+            let left = deadline.saturating_sub(started.elapsed());
+            match rx.recv_timeout(left) {
+                Ok(Event::Tool { call, reply }) => match self.invoke(&call) {
+                    Ok(outcome) => {
+                        let _ = reply.send(outcome);
+                    }
+                    Err(e) => {
+                        task.abort();
+                        return Err(e);
+                    }
+                },
+                Ok(Event::Delta(text)) => {
+                    if let Some(f) = self.on_delta {
+                        // A throwing onDelta ends the run with its own error:
+                        // the caller's code failed, not the model.
+                        if let Err(e) = f.call_as_fn(&[self.ctx.string(&text)]) {
+                            task.abort();
+                            return Err(e);
+                        }
+                    }
+                }
+                Ok(Event::Done(result)) => return (*result).map_err(|e| e.to_cfml()),
+                Err(RecvTimeoutError::Timeout) => {
+                    task.abort();
+                    return Err(runtime::timeout_error("the agent run", deadline).to_cfml());
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(AiError::new(
+                        ErrorKind::Provider,
+                        "the agent run stopped without an answer (it panicked)",
+                    )
+                    .to_cfml())
+                }
+            }
+        }
+    }
+
+    fn invoker(&mut self) -> Result<Value<'a>> {
+        if let Some(v) = self.invoker {
+            return Ok(v);
+        }
+        let v = self.ctx.new_component(INVOKER, &[])?;
+        self.invoker = Some(v);
+        Ok(v)
+    }
+
+    /// Run one tool. `Err` only for a failure of the machinery itself; a tool
+    /// that throws is an `Ok` outcome marked as an error, for the model.
+    fn invoke(&mut self, call: &ToolCall) -> Result<ToolOutcome> {
+        let started = Instant::now();
+        let fail = |msg: String| ToolOutcome {
+            content: format!("Error: {msg}"),
+            value: Json::String(msg),
+            is_error: true,
+            ms: started.elapsed().as_millis() as u64,
+        };
+        if !call.args.is_object() {
+            return Ok(fail(format!(
+                "the arguments for [{}] must be a JSON object, got: {}",
+                call.name, call.args
+            )));
+        }
+        let invoker = self.invoker()?;
+        let ctx = self.ctx;
+        let Some(imp) = self.tools.get(&call.name) else {
+            return Ok(fail(format!("tool [{}] has no implementation in this run", call.name)));
+        };
+        let args = convert::to_cfml(ctx, &call.args)?;
+        let r = match imp {
+            ToolImpl::Fn(f) => invoker.invoke("callFn", &[*f, args])?,
+            ToolImpl::Method { target, method } => {
+                invoker.invoke("callMethod", &[*target, ctx.string(method), args])?
+            }
+        };
+        let ms = started.elapsed().as_millis() as u64;
+        if r.key("ok").is_true() {
+            let v = if r.has_key("value") { r.key("value") } else { ctx.null() };
+            let value = convert::to_json(v)?;
+            let content = match &value {
+                Json::String(s) => s.clone(),
+                Json::Null => "(no output)".to_string(),
+                other => other.to_string(),
+            };
+            Ok(ToolOutcome { content, value, is_error: false, ms })
+        } else {
+            let message = r.key("message").to_string();
+            let kind = r.key("type").to_string();
+            let mut o = fail(if kind.is_empty() || kind.eq_ignore_ascii_case("application") {
+                message
+            } else {
+                format!("{message} ({kind})")
+            });
+            o.ms = ms;
+            Ok(o)
+        }
+    }
+}
+
+/// Fold a finished run into the CFML result struct.
+pub fn outcome_to_cfml<'a>(ctx: &'a Ctx, o: &RunOutcome, raw: bool) -> Result<Value<'a>> {
+    let s = ctx.strukt();
+    s.put("text", ctx.string(&o.text))?;
+    s.put(
+        "output",
+        match &o.output {
+            Some(v) => convert::to_cfml(ctx, v)?,
+            None => ctx.null(),
+        },
+    )?;
+    s.put("usage", convert::to_cfml(ctx, &o.usage.to_json())?)?;
+    s.put("turns", ctx.int(o.turns as i64))?;
+    let calls = ctx.array_with_capacity(o.tool_calls.len());
+    for c in &o.tool_calls {
+        let t = ctx.strukt();
+        t.put("id", ctx.string(&c.id))?;
+        t.put("name", ctx.string(&c.name))?;
+        t.put("args", convert::to_cfml(ctx, &c.args)?)?;
+        t.put("result", convert::to_cfml(ctx, &c.result)?)?;
+        t.put("isError", ctx.bool(c.is_error))?;
+        t.put("ms", ctx.int(c.ms as i64))?;
+        calls.push(t)?;
+    }
+    s.put("toolCalls", calls)?;
+    s.put("messages", messages_to_cfml(ctx, &o.messages)?)?;
+    s.put("finishReason", ctx.string(&o.finish_reason))?;
+    s.put("stopReason", ctx.string(o.stop_reason))?;
+    let pending = ctx.array_with_capacity(o.pending.len());
+    for c in &o.pending {
+        let t = ctx.strukt();
+        t.put("id", ctx.string(&c.id))?;
+        t.put("name", ctx.string(&c.name))?;
+        t.put("args", convert::to_cfml(ctx, &c.args)?)?;
+        pending.push(t)?;
+    }
+    s.put("pending", pending)?;
+    s.put("model", o.model.as_deref().map(|m| ctx.string(m)).unwrap_or_else(|| ctx.null()))?;
+    s.put("reasoning", ctx.string(&o.reasoning))?;
+    s.put("citations", convert::to_cfml(ctx, &Json::Array(o.citations.clone()))?)?;
+    if let Some(m) = o.output_mode {
+        s.put("outputMode", ctx.string(m))?;
+    }
+    if raw {
+        s.put("raw", convert::to_cfml(ctx, &o.raw)?)?;
+    }
+    Ok(s)
+}
+
+pub fn messages_to_cfml<'a>(ctx: &'a Ctx, msgs: &[crate::types::Msg]) -> Result<Value<'a>> {
+    let arr = ctx.array_with_capacity(msgs.len());
+    for m in msgs {
+        arr.push(convert::to_cfml(ctx, &m.to_json())?)?;
+    }
+    Ok(arr)
+}
+
+/// Messages from CFML: an array of message structs, or the JSON text of one
+/// (what `serializeJSON( result.messages )` stored).
+pub fn messages_from_cfml(v: Value<'_>) -> Result<Vec<crate::types::Msg>> {
+    let json = if v.kind() == abi::ty::STRING {
+        serde_json::from_str::<Json>(v.as_str()?)
+            .map_err(|e| Error::expression(format!("messages is not valid JSON: {e}")))?
+    } else {
+        convert::to_json(v)?
+    };
+    let items = json
+        .as_array()
+        .ok_or_else(|| Error::expression("messages must be an array of message structs"))?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            crate::types::Msg::from_json(m)
+                .map_err(|e| Error::expression(format!("message {}: {e}", i + 1)))
+        })
+        .collect()
+}
