@@ -1,0 +1,47 @@
+[package]
+name         = "rustcfml-rig"
+version      = "0.1.0"
+edition      = "2021"
+license      = "MIT"
+description  = "Rig for RustCFML: chat models, embeddings and tool-using agents from CFML, on any OpenAI-compatible endpoint, Anthropic, Gemini or Rig's built-in vendors."
+repository   = "https://github.com/RustCFML/RustCFML-Extension-RIG"
+readme       = "README.md"
+# Distributed as a `.rcx`, built per platform; never published to crates.io.
+publish      = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The extension ABI wrapper — the ONLY RustCFML dependency.
+rustcfml-module = { path = "../RustCFML/crates/rustcfml-module" }
+
+# Rig is pre-1.0 and changes shape between minor releases, so every rig crate
+# is pinned EXACTLY and reached only through src/backend/rig.rs. Nothing in
+# the CFML API names a Rig type.
+#
+# Default features are off on purpose: rig-core's `rustls` feature turns on
+# reqwest's `rustls`, which links aws-lc (a large C build and a second set of
+# notices). We bring our own reqwest below with rustls on ring instead.
+rig-core    = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+rig-reqwest = { version = "=0.47.1", default-features = false }
+# MCP client: Rig's rmcp bridge, plus rmcp's streamable-HTTP transport. rmcp
+# shares our reqwest 0.13, so its TLS is the same ring-backed rustls.
+rig-rmcp    = { version = "=0.47.1" }
+rmcp        = { version = "=3.12.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+
+# The HTTP client every provider sends through, so `headers` and connection
+# settings apply to every request. `rustls-no-provider` + ring: see above.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "charset", "system-proxy", "json", "stream"] }
+rustls  = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+tokio       = { version = "1", features = ["rt", "sync", "time", "macros"] }
+futures     = "0.3"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = 3
+# The module wrapper turns a panic into a catchable CFML error at the ABI
+# boundary; `abort` would turn the same panic into a dead server.
+panic = "unwind"
