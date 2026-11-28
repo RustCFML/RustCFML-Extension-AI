@@ -6,10 +6,10 @@
  * clean baseline, a manual kill, an injected transport error and a stall
  * caught by an 8-second per-read timeout. Here: the clean run; the kill,
  * with onDelta returning false; and a stall, as the run's own deadline
- * (RIG_STALL_MS). There is no way to inject a transport error, and no
+ * (AI_STALL_MS). There is no way to inject a transport error, and no
  * per-read timeout. countTokens is not a chat endpoint, so it is called
- * with cfhttp. Needs GEMINI_API_KEY; RIG_GEMINI_MODEL overrides
- * gemini-2.5-flash, RIG_CUT_AT the 150 characters the kill waits for.
+ * with cfhttp. Needs GEMINI_API_KEY; AI_GEMINI_MODEL overrides
+ * gemini-2.5-flash, AI_CUT_AT the 150 characters the kill waits for.
  */
 include "_provider.cfm";
 
@@ -17,7 +17,7 @@ g = gemini();
 if ( isNull( g ) ) {
 	skip( "set GEMINI_API_KEY" );
 }
-modelName = envOr( "RIG_GEMINI_MODEL", "gemini-2.5-flash" );
+modelName = envOr( "AI_GEMINI_MODEL", "gemini-2.5-flash" );
 writer = g.model( modelName ).agent()
 	.temperature( 0.7 )
 	.maxTokens( 2000 )
@@ -47,7 +47,7 @@ scenario = function( required string label, required string prompt, numeric cutA
 			if ( limit && len( partial ) >= limit ) return false;
 		}, options );
 		if ( r.stopReason == "stopped" ) cut = "stopped by the consumer after #len( partial )# chars";
-	} catch ( "rig.timeout" e ) {
+	} catch ( "ai.timeout" e ) {
 		cut = e.message;
 	}
 	say( "partial output: #len( partial )# chars" );
@@ -67,8 +67,8 @@ scenario = function( required string label, required string prompt, numeric cutA
 say( "Streams that are cut off report no final usage; countTokens estimates it." & chr( 10 ) );
 essay = "Write a detailed, multi-paragraph essay (about 600 words) on the history and design philosophy of the Rust programming language.";
 scenario( "clean baseline", "Reply with a single short sentence greeting." );
-cutAt = val( envOr( "RIG_CUT_AT", 150 ) );
+cutAt = val( envOr( "AI_CUT_AT", 150 ) );
 scenario( "manual kill after ~#cutAt# visible characters", essay, cutAt );
-scenario( "stall, caught by the run's deadline", essay, 0, val( envOr( "RIG_STALL_MS", 8000 ) ) );
+scenario( "stall, caught by the run's deadline", essay, 0, val( envOr( "AI_STALL_MS", 8000 ) ) );
 say( "Done." );
 </cfscript>

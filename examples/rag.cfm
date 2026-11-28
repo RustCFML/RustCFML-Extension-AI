@@ -4,7 +4,7 @@
  * nearest the question is found by vector search and given as context.
  * Mirrors Rig's examples/rag (dynamic_context(1, index)). Each word has two
  * definitions, each embedded, and a word scores as its best match. Rig's
- * `ollama` argument is RIG_PROVIDER / RIG_EMBED_PROVIDER here.
+ * `ollama` argument is AI_PROVIDER / AI_EMBED_PROVIDER here.
  */
 include "_provider.cfm";
 

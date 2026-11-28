@@ -43,7 +43,7 @@ check( "Gemini: images and transcription over generateContent, speech over inter
 } );
 
 check( "Anthropic has no media endpoints and says so", function() {
-	raises( "rig.request", function() {
+	raises( "ai.request", function() {
 		AI( "anthropic", { apiKey = "k", baseUrl = BASE } ).model( "x" ).speak( "hi" );
 	} );
 } );
@@ -62,8 +62,8 @@ check( "files survive a stored conversation", function() {
 	eq( back[1].files[1].url, "https://example.com/a.pdf", "kept" );
 } );
 
-check( "rigLoad() reads a PDF's text, page by page", function() {
-	var docs = rigLoad( here & "support/two-pages.pdf" );
+check( "aiLoad() reads a PDF's text, page by page", function() {
+	var docs = aiLoad( here & "support/two-pages.pdf" );
 	eq( arrayLen( docs ), 1, "one file" );
 	eq( docs[1].name, "two-pages.pdf", "name" );
 	eq( arrayLen( docs[1].pages ), 2, "two pages" );
@@ -72,13 +72,13 @@ check( "rigLoad() reads a PDF's text, page by page", function() {
 	truthy( findNoCase( "second page", docs[1].text ), "text joins the pages" );
 } );
 
-check( "rigLoad() takes a glob, reads text files as they are, and can skip what it cannot read", function() {
-	var docs = rigLoad( here & "support/*.cfc" );
+check( "aiLoad() takes a glob, reads text files as they are, and can skip what it cannot read", function() {
+	var docs = aiLoad( here & "support/*.cfc" );
 	truthy( arrayLen( docs ) >= 1, "found" );
 	truthy( findNoCase( "component", docs[1].text ), "text" );
 	eq( arrayLen( docs[1].pages ), 0, "no pages for a text file" );
-	raises( "rig.request", function() { rigLoad( here & "support/hello.wav" ); } );
-	eq( arrayLen( rigLoad( here & "support/hello.wav", { ignoreErrors = true } ) ), 0, "skipped" );
+	raises( "ai.request", function() { aiLoad( here & "support/hello.wav" ); } );
+	eq( arrayLen( aiLoad( here & "support/hello.wav", { ignoreErrors = true } ) ), 0, "skipped" );
 } );
 
 finish();

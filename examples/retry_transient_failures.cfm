@@ -15,7 +15,7 @@ answerer = model.agent().instructions( "Answer in one short sentence." );
 
 /** Rig's is_retryable(): 408, 425, 429, 5xx, timeouts and dropped connections. */
 retryable = function( required any e ) {
-	if ( listFindNoCase( "rig.rateLimit,rig.timeout,rig.connection", e.type ) ) return true;
+	if ( listFindNoCase( "ai.rateLimit,ai.timeout,ai.connection", e.type ) ) return true;
 	var status = reMatch( "HTTP (\d{3})", e.message );
 	if ( arrayLen( status ) ) {
 		var code = val( listLast( status[ 1 ], " " ) );

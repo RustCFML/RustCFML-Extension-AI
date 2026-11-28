@@ -611,7 +611,7 @@ fn http_client(headers: &[(String, String)]) -> Result<DynHttpClient, AiError> {
         .default_headers(map)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(15))
-        .user_agent(concat!("rustcfml-rig/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("rustcfml-ai/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| AiError::config(format!("could not build the HTTP client: {e}")))?;
     Ok(DynHttpClient::new(rig_reqwest::ReqwestClient::from(client)))

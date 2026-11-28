@@ -1,6 +1,6 @@
 # What this extension needs from the engine
 
-What rustcfml-rig uses from RustCFML's extension ABI, and what it still works
+What rustcfml-ai uses from RustCFML's extension ABI, and what it still works
 around, written from the extension's side. The engine's own description is
 [docs/extensions.md](https://github.com/RustCFML/RustCFML/blob/main/docs/extensions.md)
 in RustCFML. The extension declares **tier 4**, so it needs **RustCFML
@@ -82,7 +82,7 @@ returned `{ ok, value | message, type }`. It has been removed.
 **An extension's own object cannot be read back from a `Value`.** The ABI has
 no downcast, so a hook that returns `{ model = someModel }` to switch model
 mid-run cannot turn that `Value` back into the `AIModel` it is. The bridge
-invokes the model's hidden `__rigHandoff` method instead, which puts its
+invokes the model's hidden `__aiHandoff` method instead, which puts its
 backend in a thread-local slot the bridge takes from straight after
 (`src/objects.rs`). A typed accessor for values of the calling extension's own
 classes would remove this.

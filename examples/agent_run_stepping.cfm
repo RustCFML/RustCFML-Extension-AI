@@ -36,7 +36,7 @@ while ( true ) {
 		continue;
 	}
 	if ( calls >= 2 ) {
-		throw( type = "rig.maxTurns", message = "stepped past 2 model calls" );
+		throw( type = "ai.maxTurns", message = "stepped past 2 model calls" );
 	}
 	s = calculator.step( s.messages );
 }

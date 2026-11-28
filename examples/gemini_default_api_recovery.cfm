@@ -4,8 +4,8 @@
  * legacy name `default_api` for a workspace's code runtime, and a hook
  * renames the call to the real tool, JavaScript, instead of failing it.
  * Mirrors Rig's examples/gemini_default_api_recovery (on_invalid_tool_call
- * with Repair). Needs GEMINI_API_KEY; RIG_GEMINI_MODEL overrides
- * gemini-3.1-pro-preview, RIG_GEMINI_DEFAULT_API_CANARY_ATTEMPTS the two
+ * with Repair). Needs GEMINI_API_KEY; AI_GEMINI_MODEL overrides
+ * gemini-3.1-pro-preview, AI_GEMINI_DEFAULT_API_CANARY_ATTEMPTS the two
  * attempts. Whether Gemini emits the legacy name varies, so a run may need
  * no repair; the checks say what happened.
  */
@@ -45,12 +45,12 @@ preamble = "<role>" & nl & "You are an assistant operating within a private work
 	& "Use JavaScript's built-in array methods (`map`, `filter`, `reduce`) for data transformation." & nl
 	& "</extra-scripting-notes>";
 
-attempts = val( envOr( "RIG_GEMINI_DEFAULT_API_CANARY_ATTEMPTS", 2 ) );
+attempts = val( envOr( "AI_GEMINI_DEFAULT_API_CANARY_ATTEMPTS", 2 ) );
 repairs = 0;
 for ( attempt = 1; attempt <= attempts; attempt++ ) {
 	say( "== attempt #attempt#" );
 	seen = { repaired = [], code = [] };
-	agent = g.model( envOr( "RIG_GEMINI_MODEL", "gemini-3.1-pro-preview" ) ).agent()
+	agent = g.model( envOr( "AI_GEMINI_MODEL", "gemini-3.1-pro-preview" ) ).agent()
 		.instructions( preamble )
 		.temperature( 0 )
 		.maxTurns( 8 )

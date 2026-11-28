@@ -5,18 +5,18 @@
 // cfml/ directory that was not mounted, a TLS stack that cannot verify a
 // certificate on this operating system. None of that shows from packaging.
 env = server.system.environment;
-base = structKeyExists( env, "RIG_TEST_BASE" ) ? env.RIG_TEST_BASE : "";
+base = structKeyExists( env, "AI_TEST_BASE" ) ? env.AI_TEST_BASE : "";
 if ( !len( base ) ) {
-	throw( message = "RIG_TEST_BASE is not set: run this through .github/smoke.sh" );
+	throw( message = "AI_TEST_BASE is not set: run this through .github/smoke.sh" );
 }
 
 // 1. The library loaded and its BIFs registered.
 try {
-	v = rigVersion();
+	v = aiVersion();
 } catch ( any e ) {
-	throw( message = "rigVersion() is not available, so the extension did not load: " & e.message );
+	throw( message = "aiVersion() is not available, so the extension did not load: " & e.message );
 }
-writeOutput( "rig extension #v.extension#, Rig #v.rig#" & chr(10) );
+writeOutput( "AI extension #v.extension#, powered by Rig #v.rig#" & chr(10) );
 
 // 2. A model call over loopback HTTP, against tests/fake_provider.py: the
 // service thread, the async runtime and the HTTP client, on this platform.
@@ -52,7 +52,7 @@ writeOutput( "tools: ok (closure called back; a throwing tool became a tool erro
 // 4. One HTTPS request to a public host. TLS here is rustls on ring with the
 // operating system's certificate store, which is different code on every
 // platform. Any HTTP reply (a 404, or a 401 for the dummy key) proves the
-// handshake and certificate check worked; rig.connection is what a TLS failure
+// handshake and certificate check worked; ai.connection is what a TLS failure
 // looks like. The key is a dummy so that no key from the environment
 // (OPENAI_COMPATIBLE_API_KEY) is ever sent to this host.
 failure = {};
@@ -65,7 +65,7 @@ try {
 if ( structIsEmpty( failure ) ) {
 	throw( message = "expected an HTTP error from api.github.com, got an answer" );
 }
-if ( !listFindNoCase( "rig.provider,rig.auth,rig.rateLimit", failure.type ) ) {
+if ( !listFindNoCase( "ai.provider,ai.auth,ai.rateLimit", failure.type ) ) {
 	throw( message = "HTTPS failed on this platform: [#failure.type#] #failure.message#" );
 }
 writeOutput( "https: ok (verified TLS, then [#failure.type#] #listFirst( failure.message, chr(10) )#)" & chr(10) );

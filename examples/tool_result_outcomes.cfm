@@ -4,7 +4,7 @@
  * a recoverable network error goes back to the model, which explains it.
  * Mirrors Rig's examples/tool_result_outcomes: a request hook forces the
  * tool on the first turn, a recorder hook keeps a ledger of failures, and a
- * policy hook stops the run on a fatal one. RIG_PROBE_MODE is fatal
+ * policy hook stops the run on a fatal one. AI_PROBE_MODE is fatal
  * (default) or recoverable.
  *
  * The tool throws an error whose type carries the failure's code; the model
@@ -12,9 +12,9 @@
  */
 include "_provider.cfm";
 
-mode = envOr( "RIG_PROBE_MODE", "fatal" );
+mode = envOr( "AI_PROBE_MODE", "fatal" );
 if ( !listFind( "fatal,recoverable", mode ) ) {
-	skip( "RIG_PROBE_MODE is fatal or recoverable" );
+	skip( "AI_PROBE_MODE is fatal or recoverable" );
 }
 
 failures = {

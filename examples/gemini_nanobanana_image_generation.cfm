@@ -5,7 +5,7 @@
  * Mirrors Rig's examples/gemini_nanobanana_image_generation: Rig's Gemini
  * image model, through generateImage(). Width 16 by height 9 is the aspect
  * ratio; imageSize and the TEXT modality go in params. Needs
- * GEMINI_API_KEY; RIG_IMAGE names a reference image; RIG_GEMINI_IMAGE_MODEL
+ * GEMINI_API_KEY; AI_IMAGE names a reference image; AI_GEMINI_IMAGE_MODEL
  * overrides gemini-3.1-flash-image.
  */
 include "_provider.cfm";
@@ -20,7 +20,7 @@ options = {
 	params = { generationConfig = { responseModalities = [ "TEXT", "IMAGE" ], imageConfig = { imageSize = "1K" } } },
 	raw = true
 };
-reference = envOr( "RIG_IMAGE" );
+reference = envOr( "AI_IMAGE" );
 if ( len( reference ) ) {
 	options.images = [ {
 		data = toBase64( fileReadBinary( reference ) ),
@@ -28,7 +28,7 @@ if ( len( reference ) ) {
 	} ];
 }
 
-r = g.model( envOr( "RIG_GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image" ) )
+r = g.model( envOr( "AI_GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image" ) )
 	.generateImage( "Write one sentence describing a flat icon of a yellow banana on a white background, then generate the icon.", options );
 
 // The text parts the model wrote are in the raw reply; thoughts are skipped.

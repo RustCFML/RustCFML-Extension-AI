@@ -4,7 +4,7 @@
  * rate.
  * Mirrors Rig's examples/gemini_video_understanding: the video is a file
  * part with its own params (videoMetadata), and the sampling settings are
- * Gemini's generationConfig. Needs GEMINI_API_KEY; RIG_GEMINI_MODEL
+ * Gemini's generationConfig. Needs GEMINI_API_KEY; AI_GEMINI_MODEL
  * overrides gemini-2.5-pro (Rig's gemini-2.5-pro-exp-03-25 is retired).
  */
 include "_provider.cfm";
@@ -14,7 +14,7 @@ if ( isNull( g ) ) {
 	skip( "set GEMINI_API_KEY" );
 }
 say( "Sending a video-understanding request to Gemini..." );
-r = g.model( envOr( "RIG_GEMINI_MODEL", "gemini-2.5-pro" ) ).chat( "Summarize the video.", {
+r = g.model( envOr( "AI_GEMINI_MODEL", "gemini-2.5-pro" ) ).chat( "Summarize the video.", {
 	system = "Be creative and concise. Answer directly and clearly.",
 	temperature = 0.5,
 	topP = 0.95,

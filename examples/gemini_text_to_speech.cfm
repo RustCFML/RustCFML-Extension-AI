@@ -5,8 +5,8 @@
  * Mirrors Rig's examples/gemini_text_to_speech: Rig's Gemini speech model,
  * through speak(). Rig builds the two-host request from a typed Script; here
  * the same fields (the annotated turns, the speakers, raw 24 kHz PCM) go in
- * params. Needs GEMINI_API_KEY; RIG_GEMINI_TTS_MODEL and
- * RIG_GEMINI_TTS_MULTI_MODEL override the models.
+ * params. Needs GEMINI_API_KEY; AI_GEMINI_TTS_MODEL and
+ * AI_GEMINI_TTS_MULTI_MODEL override the models.
  */
 include "_provider.cfm";
 
@@ -35,7 +35,7 @@ wav = function( required binary pcm, numeric rate = 24000, numeric channels = 1 
 	return binaryDecode( head & binaryEncode( arguments.pcm, "hex" ), "hex" );
 };
 
-hello = g.model( envOr( "RIG_GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts" ) ).speak( "Have a wonderful day!", { voice = "Kore" } );
+hello = g.model( envOr( "AI_GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts" ) ).speak( "Have a wonderful day!", { voice = "Kore" } );
 file = getTempDirectory() & "rig-gemini-hello.wav";
 fileWrite( file, hello.mediaType == "audio/wav" ? hello.audio : wav( hello.audio ) );
 say( "Wrote #file# (#hello.bytes# bytes)" );
@@ -47,7 +47,7 @@ script = [
 	[ turn( "Joe", "upbeat", "Welcome back to the show!" ), turn( "Jane", "warm", "Today we talk about bananas." ) ],
 	[ turn( "Joe", "laughing", "<laugh> Of course we do." ), turn( "Jane", "warm", "Let's get started." ) ]
 ];
-podcast = g.model( envOr( "RIG_GEMINI_TTS_MULTI_MODEL", "gemini-3.8-flash-tts" ) );
+podcast = g.model( envOr( "AI_GEMINI_TTS_MULTI_MODEL", "gemini-3.8-flash-tts" ) );
 pcm = "";
 for ( part in script ) {
 	r = podcast.speak( "two-host script", { voice = "Puck", params = {

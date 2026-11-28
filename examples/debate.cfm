@@ -2,8 +2,8 @@
 /**
  * Two agents debate for four rounds, each keeping its own history.
  * Mirrors Rig's examples/debate (OpenAI against Cohere). Here both sides use
- * the configured provider, unless RIG_DEBATE_PROVIDER / RIG_DEBATE_MODEL /
- * RIG_DEBATE_BASE_URL / RIG_DEBATE_API_KEY name another for side B.
+ * the configured provider, unless AI_DEBATE_PROVIDER / AI_DEBATE_MODEL /
+ * AI_DEBATE_BASE_URL / AI_DEBATE_API_KEY name another for side B.
  */
 include "_provider.cfm";
 
@@ -14,9 +14,9 @@ stance = function( required string word ) {
 };
 sideA = model.agent().instructions( stance( "useful" ) );
 modelB = model;
-if ( len( envOr( "RIG_DEBATE_PROVIDER" ) ) ) {
-	p = envOr( "RIG_DEBATE_PROVIDER" );
-	modelB = AI( p, providerOptions( p, envOr( "RIG_DEBATE_BASE_URL" ), envOr( "RIG_DEBATE_API_KEY" ) ) ).model( envOr( "RIG_DEBATE_MODEL", rig.model ) );
+if ( len( envOr( "AI_DEBATE_PROVIDER" ) ) ) {
+	p = envOr( "AI_DEBATE_PROVIDER" );
+	modelB = AI( p, providerOptions( p, envOr( "AI_DEBATE_BASE_URL" ), envOr( "AI_DEBATE_API_KEY" ) ) ).model( envOr( "AI_DEBATE_MODEL", conf.model ) );
 }
 sideB = modelB.agent().instructions( stance( "harmful" ) );
 

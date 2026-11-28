@@ -8,14 +8,14 @@
  * here the first call must use the tool, the agent is told to answer from
  * the evidence, the search returns a sentence of it (Rig's returns only
  * "evidence for <query>"), the prompt names a topic, and the strong model
- * has up to three turns (Rig's run has two in all) in case it searches again. RIG_FAST_MODEL and
- * RIG_STRONG_MODEL name the models (default: RIG_MODEL for both); any
+ * has up to three turns (Rig's run has two in all) in case it searches again. AI_FAST_MODEL and
+ * AI_STRONG_MODEL name the models (default: AI_MODEL for both); any
  * AIModel works, from any provider.
  */
 include "_provider.cfm";
 
-fast = modelNamed( envOr( "RIG_FAST_MODEL", rig.model ) );
-strong = modelNamed( envOr( "RIG_STRONG_MODEL", rig.model ) );
+fast = modelNamed( envOr( "AI_FAST_MODEL", conf.model ) );
+strong = modelNamed( envOr( "AI_STRONG_MODEL", conf.model ) );
 
 researcher = fast.agent()
 	.instructions( "Gather evidence with the search tool, then write your answer from the evidence you were given, however brief it is." )

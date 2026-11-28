@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          path: rustcfml-rig
+          path: rustcfml-ai
 
       # Sibling checkout, because Cargo.toml points at
       # `../RustCFML/crates/rustcfml-module`.
@@ -31,7 +31,7 @@ jobs:
       # place; cargo would switch to it inside the crate anyway.
       - name: Read the pinned toolchain
         id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-rig/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-ai/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -43,20 +43,20 @@ jobs:
       # cache every push pays for all of them.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rustcfml-rig
+          workspaces: rustcfml-ai
 
       - name: Format
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: cargo fmt --check
 
       - name: Clippy
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: cargo clippy --all-targets -- -D warnings
 
       # Types, the backend's provider resolution, tool schemas, and the agent
       # loop against a scripted backend.
       - name: Test
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: cargo test
 
       # TLS is rustls on ring, deliberately: rig-core's own `rustls` feature
@@ -64,7 +64,7 @@ jobs:
       # dependency bump that turns a default feature back on would bring it
       # back without a word. `--target all` so a Windows-only edge counts too.
       - name: No aws-lc in the graph
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: |
           graph=$(cargo tree -e normal --target all --prefix none)
           if grep -E '^aws-lc-(sys|rs) ' <<<"$graph"; then
@@ -76,7 +76,7 @@ jobs:
       # does not refresh it ships a `.rcx` whose notices are wrong, which is a
       # licensing problem rather than a tidiness one.
       - name: Third-party notices are up to date
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: |
           cargo install cargo-about --locked --features cli --version 0.9.1
           ./scripts/gen-licenses.sh
@@ -104,18 +104,18 @@ jobs:
       # requests. Packaging breaks on its own, so it is caught here on the
       # branch rather than at the tag.
       - name: CFML tests against the fake provider
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: ./tests/run.sh
 
       # Every example ported from Rig, against the fake's examples mode. No
       # real model and no keys: the fake plays one.
       - name: Every example against the fake provider
-        working-directory: rustcfml-rig
+        working-directory: rustcfml-ai
         run: ./tests/examples.sh
 
       # The same check every platform's release build runs: what is inside the
       # archive, then the installed copy loading, calling back into CFML and
       # speaking verified TLS.
       - name: Check the archive and smoke-test it
-        working-directory: rustcfml-rig
-        run: .github/smoke.sh rustcfml "$(ls rig-*.rcx)"
+        working-directory: rustcfml-ai
+        run: .github/smoke.sh rustcfml "$(ls ai-*.rcx)"

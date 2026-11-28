@@ -25,8 +25,8 @@ fn ai<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
     Ok(ctx.new_object(objects::CfmlAi::create(args)?))
 }
 
-/// `rigVersion()` — what this build is and can reach, for support questions.
-fn rig_version<'a>(ctx: &'a Ctx, _args: &[Value<'a>]) -> Result<Value<'a>> {
+/// `aiVersion()` — what this build is and can reach, for support questions.
+fn ai_version<'a>(ctx: &'a Ctx, _args: &[Value<'a>]) -> Result<Value<'a>> {
     let out = ctx.strukt();
     out.put("extension", ctx.string(env!("CARGO_PKG_VERSION")))?;
     out.put("rig", ctx.string(RIG_VERSION))?;
@@ -49,17 +49,17 @@ fn rig_version<'a>(ctx: &'a Ctx, _args: &[Value<'a>]) -> Result<Value<'a>> {
     Ok(out)
 }
 
-/// `rigLoad( pathOrGlob [, { ignoreErrors } ] )` — files for a model's
+/// `aiLoad( pathOrGlob [, { ignoreErrors } ] )` — files for a model's
 /// context, through Rig's loaders: `[ { path, name, text, pages } ]`, with a
 /// PDF's text extracted page by page (the engine's `pdfRead()` renders pages
 /// but has no text). Relative paths resolve against the process's working
 /// directory, so pass `expandPath()` from a web request.
-fn rig_load<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
+fn ai_load<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
     let pattern = convert::arg(args, 0)
         .map(|v| v.to_string())
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| {
-            Error::expression("rigLoad() needs a path or a glob, e.g. expandPath( \"docs/*.pdf\" )")
+            Error::expression("aiLoad() needs a path or a glob, e.g. expandPath( \"docs/*.pdf\" )")
         })?;
     let opts = convert::arg(args, 1).filter(|v| convert::is_struct(*v));
     let ignore = convert::opt_bool(opts, "ignoreErrors").unwrap_or(false);
@@ -107,14 +107,14 @@ fn is_ai_object<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
 // so the run goes on. Tier 3 gave the calls, and `.tool()` keeping a closure
 // beyond the call that passed it. An older engine refuses to load this.
 module! {
-    name: "rig",
+    name: "ai",
     version: "0.1.0",
     tier: abi::tier::EXCEPTIONS,
     bifs: {
-        "AI"          => ai,
-        "rigVersion"  => rig_version,
-        "isAIObject"  => is_ai_object,
-        "rigLoad"     => rig_load,
+        "AI"         => ai,
+        "aiVersion"  => ai_version,
+        "isAIObject" => is_ai_object,
+        "aiLoad"     => ai_load,
     },
     classes: { objects::CfmlAi, objects::CfmlModel, objects::CfmlAgent },
 }

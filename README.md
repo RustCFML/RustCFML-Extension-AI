@@ -1,7 +1,7 @@
-# RustCFML Extension: Rig
+# RustCFML Extension: AI
 
 Chat models, embeddings and tool-using agents for
-[RustCFML](https://github.com/RustCFML/RustCFML), backed by
+[RustCFML](https://github.com/RustCFML/RustCFML), powered by
 [Rig](https://github.com/0xPlaygrounds/rig): a fluent `AI()` API that works with
 any OpenAI-compatible endpoint, with Anthropic and Gemini in their own formats,
 and with every vendor Rig knows by name. It is delivered as a
@@ -16,7 +16,7 @@ that you install into a stock engine.
 >   * `chat()` with usage, reasoning and citations;
 >   * `embed()` with chosen dimensions;
 >   * `transcribe()`, `generateImage()` and `speak()`;
->   * files attached to messages, and `rigLoad()` for text and PDFs.
+>   * files attached to messages, and `aiLoad()` for text and PDFs.
 > * **Agents:**
 >   * tools from CFML closures or a component's methods, and MCP servers;
 >   * structured output validated against a JSON schema;
@@ -108,7 +108,7 @@ is:
    vendor's environment variable, and never appear in `info()`, error messages
    or `messages`.
 5. **Every wait has a deadline.** A slow model or a wedged server raises a
-   catchable `rig.timeout` rather than hanging the request.
+   catchable `ai.timeout` rather than hanging the request.
 
 ## Installing it
 
@@ -118,11 +118,11 @@ the server.
 
 No release has been published yet. Once it has, take the file for **your
 platform** from the releases page (one of
-`rig-<version>-{macos-aarch64,linux-x86_64,linux-aarch64,windows-x86_64}.rcx`)
+`ai-<version>-{macos-aarch64,linux-x86_64,linux-aarch64,windows-x86_64}.rcx`)
 and install it:
 
 ```sh
-rustcfml ext install rig-0.1.0-linux-x86_64.rcx --user
+rustcfml ext install ai-0.1.0-linux-x86_64.rcx --user
 rustcfml ext list
 ```
 
@@ -145,8 +145,8 @@ the fake provider, and one HTTPS request) before anything is published.
 ## Building it
 
 ```sh
-rustcfml ext build .                      # produces rig-0.1.0.rcx for THIS platform
-rustcfml ext install rig-0.1.0.rcx --user
+rustcfml ext build .                      # produces ai-0.1.0.rcx for THIS platform
+rustcfml ext install ai-0.1.0.rcx --user
 ./tests/run.sh                            # the API, against the fake provider
 ./tests/examples.sh                       # every example, against the fake provider
 ```
@@ -162,7 +162,7 @@ checkout beside this one:
 ```
 some-dir/
   RustCFML/                   # git clone, v0.753.0 or later
-  RustCFML-Extension-RIG/     # this repo
+  RustCFML-Extension-AI/     # this repo
 ```
 
 Only the sibling's name matters, because the dependency is
@@ -186,15 +186,15 @@ and durable approvals, hooks, budgets, stepping, MCP, streaming and media.
 They all read their provider from `RIG_*` environment variables:
 
 ```sh
-RIG_BASE_URL=http://localhost:11434/v1 RIG_MODEL=qwen3:4b rustcfml examples/agent_with_tools.cfm
+AI_BASE_URL=http://localhost:11434/v1 AI_MODEL=qwen3:4b rustcfml examples/agent_with_tools.cfm
 ```
 
 ## Entry points
 
 ```cfml
 AI( providerOrRef [, options] )   // a provider
-rigLoad( pathOrGlob [, options] ) // files read for a model's context, PDFs as text
-rigVersion()                      // { extension, rig, formats, vendors, mcp, hooks }
+aiLoad( pathOrGlob [, options] ) // files read for a model's context, PDFs as text
+aiVersion()                      // { extension, rig, formats, vendors, mcp, hooks }
 isAIObject( value )               // true for AI, AIModel and AIAgent objects
 ```
 
@@ -205,7 +205,7 @@ isAIObject( value )               // true for AI, AIModel and AIAgent objects
 |---|---|
 | `"openai-compatible"` (or `"custom"`, `"local"`) | any OpenAI-style server; needs `baseUrl` |
 | `"http://host:port/v1"` | the same, with the base URL inline |
-| `"openai"`, `"anthropic"`, `"gemini"` / `"google"`, `"ollama"`, `"openrouter"`, `"groq"`, `"mistral"`, `"deepseek"`, `"xai"`, `"together"`, `"azure"`, … | a vendor Rig knows (see `rigVersion().vendors`) |
+| `"openai"`, `"anthropic"`, `"gemini"` / `"google"`, `"ollama"`, `"openrouter"`, `"groq"`, `"mistral"`, `"deepseek"`, `"xai"`, `"together"`, `"azure"`, … | a vendor Rig knows (see `aiVersion().vendors`) |
 | `"anthropic/claude-opus-5-5"`, `"ollama/qwen3:4b"` | a vendor plus a default model |
 | `"zai/anthropic"` | a vendor in a named format, where it speaks more than one |
 
@@ -453,7 +453,7 @@ What that means for you:
 - Runs on the same agent object may overlap: each run copies the
   configuration it needs, and a tool may call back into the agent.
 - The run's deadline covers the whole run, tools included. A slow tool cannot
-  be interrupted mid-call, but the run fails with `rig.timeout` as soon as it
+  be interrupted mid-call, but the run fails with `ai.timeout` as soon as it
   returns past the deadline.
 
 A kept closure is held with the engine's value-rooting API ("Values that
@@ -542,7 +542,7 @@ r.output.name;   // a CFML struct, already validated against the schema
 
 The answer is validated against the schema. If it does not fit (or is not
 JSON at all), the model is told what was wrong and asked **once** more; if it
-still does not fit, the run raises `rig.output` with the problems and what
+still does not fit, the run raises `ai.output` with the problems and what
 the model said.
 
 Servers differ in what they support, so there are four modes:
@@ -569,7 +569,7 @@ d  = model.embed( texts, { dimensions = 256, detail = true } );
 
 `dimensions` (per call, or as a `model()` option) is sent as the provider's
 width parameter, and the returned width is checked against it: a server that
-ignores the parameter raises `rig.provider` rather than handing back vectors
+ignores the parameter raises `ai.provider` rather than handing back vectors
 that would not fit your index. Large batches
 are split into requests of 256 inputs and the usage summed.
 
@@ -624,7 +624,7 @@ gemini.model( "gemini-2.5-pro" ).chat( "Summarize the video.", { files = [
 ] } );
 ```
 
-`rigLoad( pathOrGlob [, { ignoreErrors } ] )` reads files through Rig's
+`aiLoad( pathOrGlob [, { ignoreErrors } ] )` reads files through Rig's
 loaders, for retrieval or `documents`: `[ { path, name, text, pages } ]`,
 UTF-8 text as it is and a PDF's text page by page (lopdf, through Rig's
 `pdf` loader). A file that is neither is an error unless `ignoreErrors`.
@@ -693,15 +693,15 @@ Every failure is a catchable CFML error with a type:
 
 | type | |
 |---|---|
-| `rig.timeout` | the deadline passed; the request is abandoned, never left running |
-| `rig.connection` | nothing answered: wrong base URL, refused, DNS, TLS. The message names the URL |
-| `rig.auth` | 401/403, or no key where one is required (the message names the variables tried) |
-| `rig.rateLimit` | 429 |
-| `rig.provider` | any other error reply; the message carries the status and the provider's body |
-| `rig.request` | the request could not be built, or the model cannot honour an option |
-| `rig.config` | the provider was configured wrongly (unknown vendor, missing `baseUrl`) |
-| `rig.output` | structured output still invalid after the retry |
-| `rig.maxTurns` | the turn cap; pass `onMaxTurns = "return"` to get the conversation instead |
+| `ai.timeout` | the deadline passed; the request is abandoned, never left running |
+| `ai.connection` | nothing answered: wrong base URL, refused, DNS, TLS. The message names the URL |
+| `ai.auth` | 401/403, or no key where one is required (the message names the variables tried) |
+| `ai.rateLimit` | 429 |
+| `ai.provider` | any other error reply; the message carries the status and the provider's body |
+| `ai.request` | the request could not be built, or the model cannot honour an option |
+| `ai.config` | the provider was configured wrongly (unknown vendor, missing `baseUrl`) |
+| `ai.output` | structured output still invalid after the retry |
+| `ai.maxTurns` | the turn cap; pass `onMaxTurns = "return"` to get the conversation instead |
 | `Expression` | a wrong argument to one of these methods |
 
 ## Notes and limits

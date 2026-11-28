@@ -1,9 +1,11 @@
-# rustcfml-rig — working notes
+# rustcfml-ai — working notes
 
-A RustCFML `.rcx` extension wrapping Rig 0.47.1: `AI()`, `AIModel`
-(`chat`, `embed`), `AIAgent` (a builder; `run`, `stream`, `resume`), plus
-`rigVersion()` and `isAIObject()`. Module name `rig`, so the archive is
-`rig-<version>.rcx` and `cfml/` mounts as `/rig/`.
+The RustCFML AI extension (repo RustCFML-Extension-AI), a `.rcx` powered by
+Rig 0.47.1: `AI()`, `AIModel` (`chat`, `embed`), `AIAgent` (a builder; `run`,
+`stream`, `resume`), plus `aiVersion()`, `aiLoad()` and `isAIObject()`.
+Module name `ai`, so the archive is `ai-<version>.rcx`; errors are `ai.*`
+(`ai.timeout`, `ai.auth`, …). It ships no CFML. "Rig" in this repo means the
+Rust library (rig-core), never the extension's name.
 
 ## Build and test
 
@@ -17,7 +19,7 @@ cargo fmt --check
 
 `tests/run.sh` is the one that matters. It runs `rustcfml ext build`, installs
 the `.rcx` with `--user`, starts `tests/fake_provider.py` on a free loopback
-port (exported as `RIG_TEST_BASE`), runs each `tests/*.cfm`, then serves
+port (exported as `AI_TEST_BASE`), runs each `tests/*.cfm`, then serves
 `tests/server/` on a Unix socket to check a kept closure across two real
 requests. It kills only the PIDs it started. A plain `cargo build` leaves the
 installed `.rcx` stale.
@@ -34,7 +36,7 @@ machine's `stable` is older.
 | `src/agent.rs` | the agent loop: our own, over the completion API, on the service thread; hooks, budgets, stepping |
 | `src/bridge.rs` | the CFML-thread side of a run: tool dispatch, deltas, the deadline |
 | `src/backend/mod.rs` | the traits the rest of the crate uses (`Provider`, `ChatBackend`, `EmbedBackend`) |
-| `src/backend/rig.rs` | **the only file that names a Rig type**; also media models and `rigLoad()`'s loaders |
+| `src/backend/rig.rs` | **the only file that names a Rig type**; also media models and `aiLoad()`'s loaders |
 | `src/types.rs` | our own message/request/turn/usage/error types |
 | `src/retain.rs` | how a CFML value is kept past its call (`Rooted`) |
 | `src/mcp.rs` | MCP over Streamable HTTP via rig-rmcp/rmcp |
@@ -50,7 +52,7 @@ machine's `stable` is older.
   `native` string that falls back to the neutral fields if it stops parsing.
 * **Every wait has a deadline.** CFML-side waits use `recv_timeout`; a
   timeout aborts the task (which drops the HTTP request) and raises
-  `rig.timeout`.
+  `ai.timeout`.
 * **CFML runs only on the CFML thread that called the terminal.** The loop
   sends `Event::Tool` / `Event::Delta` over a channel; `bridge.rs` answers.
   `Ctx` is `!Send`; do not try to move it.
@@ -65,9 +67,9 @@ machine's `stable` is older.
   `toolCall` decisions are made for every call of a turn before any runs.
 * **An `AIModel` cannot be read back from a `Value`** (the ABI has no
   downcast). A hook's `{ model = someModel }` is resolved by invoking the
-  model's hidden `__rigHandoff` method, which puts its backend in a
+  model's hidden `__aiHandoff` method, which puts its backend in a
   thread-local slot the bridge takes from straight after.
-* Pin crates exactly (`=x.y.z`) for rig-*, rmcp and reqwest.
+* Pin crates exactly (`=x.y.z`) for ai-*, rmcp and reqwest.
 
 ## Things that have already gone wrong here, or nearly
 

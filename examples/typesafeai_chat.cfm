@@ -2,9 +2,9 @@
 /**
  * Support triage in a terminal chat: each message is judged by Jev (route,
  * urgency, whether to ask a clarifying question) and the judgement picks the
- * next action; with RIG_JEV_AGENT=1 an agent writes the reply from it.
+ * next action; with AI_JEV_AGENT=1 an agent writes the reply from it.
  * Commands: /reset, /quit.
- * Mirrors Rig's examples/typesafeai_chat (--agent is RIG_JEV_AGENT=1). Jev
+ * Mirrors Rig's examples/typesafeai_chat (--agent is AI_JEV_AGENT=1). Jev
  * is called with cfhttp, as in typesafeai_triage.cfm; the reply agent goes
  * through the extension. Needs JEV_TOKEN.
  */
@@ -40,7 +40,7 @@ policies = {
 	technical = "Suggest reversible troubleshooting steps suited to the reported error.",
 	general = "Respond conversationally and help the user clarify what they need."
 };
-withAgent = envOr( "RIG_JEV_AGENT" ) == "1";
+withAgent = envOr( "AI_JEV_AGENT" ) == "1";
 
 say( "Support triage with Jev. Type a message; /reset clears the history, /quit leaves." );
 say( withAgent ? "An agent writes each reply from Jev's judgement." : "Each reply is the next action Jev's judgement suggests." );

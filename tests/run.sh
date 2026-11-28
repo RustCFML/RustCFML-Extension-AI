@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 # build was installed last, and passes.
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 build_log=$(rustcfml ext build . 2>&1) || { echo "$build_log"; echo "ext build failed"; exit 1; }
-rustcfml ext install "rig-${version}.rcx" --user >/dev/null || { echo "install of rig-${version}.rcx failed"; exit 1; }
+rustcfml ext install "ai-${version}.rcx" --user >/dev/null || { echo "install of ai-${version}.rcx failed"; exit 1; }
 
 # The fake provider picks a free loopback port and writes it down. Only the
 # PID started here is ever killed.
@@ -28,7 +28,7 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [ -s "$portfile" ] || { echo "the fake provider did not start"; exit 1; }
-export RIG_TEST_BASE="http://127.0.0.1:$(cat "$portfile")"
+export AI_TEST_BASE="http://127.0.0.1:$(cat "$portfile")"
 
 status=0
 for t in tests/*.cfm; do

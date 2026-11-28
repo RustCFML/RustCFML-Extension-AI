@@ -98,7 +98,7 @@ async fn connect(inner: &Inner) -> Result<Session, AiError> {
     );
     let service = tokio::time::timeout(
         inner.timeout,
-        rig_rmcp::client_config("rustcfml-rig", env!("CARGO_PKG_VERSION")).serve(transport),
+        rig_rmcp::client_config("rustcfml-ai", env!("CARGO_PKG_VERSION")).serve(transport),
     )
     .await
     .map_err(|_| {

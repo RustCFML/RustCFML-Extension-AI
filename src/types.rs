@@ -693,17 +693,17 @@ pub enum ErrorKind {
 impl ErrorKind {
     pub fn cfml_type(self) -> &'static str {
         match self {
-            ErrorKind::Timeout => "rig.timeout",
-            ErrorKind::Connection => "rig.connection",
-            ErrorKind::Auth => "rig.auth",
-            ErrorKind::RateLimit => "rig.rateLimit",
-            ErrorKind::Provider => "rig.provider",
-            ErrorKind::Request => "rig.request",
-            ErrorKind::Config => "rig.config",
-            ErrorKind::Output => "rig.output",
-            ErrorKind::MaxTurns => "rig.maxTurns",
-            ErrorKind::Cancelled => "rig.cancelled",
-            ErrorKind::Stopped => "rig.stopped",
+            ErrorKind::Timeout => "ai.timeout",
+            ErrorKind::Connection => "ai.connection",
+            ErrorKind::Auth => "ai.auth",
+            ErrorKind::RateLimit => "ai.rateLimit",
+            ErrorKind::Provider => "ai.provider",
+            ErrorKind::Request => "ai.request",
+            ErrorKind::Config => "ai.config",
+            ErrorKind::Output => "ai.output",
+            ErrorKind::MaxTurns => "ai.maxTurns",
+            ErrorKind::Cancelled => "ai.cancelled",
+            ErrorKind::Stopped => "ai.stopped",
         }
     }
 }

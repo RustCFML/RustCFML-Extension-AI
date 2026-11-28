@@ -12,7 +12,7 @@ component {
 	function onApplicationStart() {
 		var greeting = "kept:";
 		application.hits = 0;
-		application.agent = AI( "openai-compatible", { baseUrl = server.system.environment.RIG_TEST_BASE & "/v1", timeout = 10000 } )
+		application.agent = AI( "openai-compatible", { baseUrl = server.system.environment.AI_TEST_BASE & "/v1", timeout = 10000 } )
 			.model( "fake-chat" ).agent()
 			.tool( "weather", "Current weather", { type = "object", properties = { city = { type = "string" } } }, function( city ) {
 				application.hits++;

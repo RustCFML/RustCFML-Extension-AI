@@ -321,11 +321,11 @@ check( "reasoning deltas reach reasoningDelta", function() {
 	eq( r.text, "echo: [[think]] hello", "text" );
 } );
 
-check( "describe() lists hooks and the budget; rigVersion() lists the events", function() {
+check( "describe() lists hooks and the budget; aiVersion() lists the events", function() {
 	var d = fake().model( "fake-chat" ).agent().on( "toolCall", function() {} ).budget( { tokens = 5 } ).describe();
 	eq( arrayToList( d.hooks ), "toolCall", "hooks" );
 	eq( d.budget.tokens, 5, "budget" );
-	truthy( arrayFind( rigVersion().hooks, "toolCallDelta" ), "rigVersion().hooks" );
+	truthy( arrayFind( aiVersion().hooks, "toolCallDelta" ), "aiVersion().hooks" );
 } );
 
 finish();

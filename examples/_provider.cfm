@@ -2,17 +2,17 @@
 /**
  * Shared by every example: the provider and models, from the environment.
  *
- *   RIG_PROVIDER         "openai-compatible" (default), or a vendor: openai, anthropic, gemini, ollama, …
- *   RIG_BASE_URL         default https://api.openai.com/v1 for openai-compatible; vendors know their own
- *   RIG_API_KEY          default OPENAI_API_KEY for openai-compatible; vendors read their own variable
- *   RIG_MODEL            default gpt-5.4-mini
- *   RIG_EMBED_PROVIDER, RIG_EMBED_BASE_URL, RIG_EMBED_API_KEY
+ *   AI_PROVIDER         "openai-compatible" (default), or a vendor: openai, anthropic, gemini, ollama, …
+ *   AI_BASE_URL         default https://api.openai.com/v1 for openai-compatible; vendors know their own
+ *   AI_API_KEY          default OPENAI_API_KEY for openai-compatible; vendors read their own variable
+ *   AI_MODEL            default gpt-5.4-mini
+ *   AI_EMBED_PROVIDER, AI_EMBED_BASE_URL, AI_EMBED_API_KEY
  *                        default to the chat settings above
- *   RIG_EMBED_MODEL      default text-embedding-3-small
- *   RIG_TIMEOUT          milliseconds per call, default 120000
+ *   AI_EMBED_MODEL      default text-embedding-3-small
+ *   AI_TIMEOUT          milliseconds per call, default 120000
  *
  * Examples that need Gemini itself (the gemini_* ones) use GEMINI_API_KEY,
- * and GEMINI_BASE_URL when set. RIG_EXAMPLE_FAST=1 skips the pauses some
+ * and GEMINI_BASE_URL when set. AI_EXAMPLE_FAST=1 skips the pauses some
  * examples make between steps. Nothing here prints a key.
  */
 env = server.system.environment;
@@ -24,7 +24,7 @@ function envOr( required string name, string fallback = "" ) {
 /** Options for AI(): only what is set, so a vendor falls back to its own variables. */
 function providerOptions( required string provider, string baseUrl = "", string apiKey = "" ) {
 	var generic = listFindNoCase( "openai-compatible,compatible,custom,local", arguments.provider ) > 0;
-	var o = { timeout = val( envOr( "RIG_TIMEOUT", 120000 ) ) };
+	var o = { timeout = val( envOr( "AI_TIMEOUT", 120000 ) ) };
 	if ( len( arguments.baseUrl ) ) {
 		o.baseUrl = arguments.baseUrl;
 	} else if ( generic ) {
@@ -38,24 +38,24 @@ function providerOptions( required string provider, string baseUrl = "", string 
 	return o;
 }
 
-rig = {
-	provider = envOr( "RIG_PROVIDER", "openai-compatible" ),
-	baseUrl = envOr( "RIG_BASE_URL" ),
-	apiKey = envOr( "RIG_API_KEY" ),
-	model = envOr( "RIG_MODEL", "gpt-5.4-mini" )
+conf = {
+	provider = envOr( "AI_PROVIDER", "openai-compatible" ),
+	baseUrl = envOr( "AI_BASE_URL" ),
+	apiKey = envOr( "AI_API_KEY" ),
+	model = envOr( "AI_MODEL", "gpt-5.4-mini" )
 };
-rig.embedProvider = envOr( "RIG_EMBED_PROVIDER", rig.provider );
-rig.embedBaseUrl = envOr( "RIG_EMBED_BASE_URL", rig.embedProvider == rig.provider ? rig.baseUrl : "" );
-rig.embedApiKey = envOr( "RIG_EMBED_API_KEY", rig.embedProvider == rig.provider ? rig.apiKey : "" );
-rig.embedModel = envOr( "RIG_EMBED_MODEL", "text-embedding-3-small" );
+conf.embedProvider = envOr( "AI_EMBED_PROVIDER", conf.provider );
+conf.embedBaseUrl = envOr( "AI_EMBED_BASE_URL", conf.embedProvider == conf.provider ? conf.baseUrl : "" );
+conf.embedApiKey = envOr( "AI_EMBED_API_KEY", conf.embedProvider == conf.provider ? conf.apiKey : "" );
+conf.embedModel = envOr( "AI_EMBED_MODEL", "text-embedding-3-small" );
 
 /** The chat provider, and its model. */
-ai = AI( rig.provider, providerOptions( rig.provider, rig.baseUrl, rig.apiKey ) );
-model = ai.model( rig.model );
+ai = AI( conf.provider, providerOptions( conf.provider, conf.baseUrl, conf.apiKey ) );
+model = ai.model( conf.model );
 
 /** The embedding provider, and its model. */
-embedAI = AI( rig.embedProvider, providerOptions( rig.embedProvider, rig.embedBaseUrl, rig.embedApiKey ) );
-embedModel = embedAI.model( rig.embedModel );
+embedAI = AI( conf.embedProvider, providerOptions( conf.embedProvider, conf.embedBaseUrl, conf.embedApiKey ) );
+embedModel = embedAI.model( conf.embedModel );
 
 /** Another model on the chat provider, e.g. for an example that routes between two. */
 function modelNamed( required string name, struct options = {} ) {
@@ -67,7 +67,7 @@ function gemini() {
 	if ( !len( envOr( "GEMINI_API_KEY" ) ) ) {
 		return javaCast( "null", "" );
 	}
-	var o = { timeout = val( envOr( "RIG_TIMEOUT", 120000 ) ) };
+	var o = { timeout = val( envOr( "AI_TIMEOUT", 120000 ) ) };
 	if ( len( envOr( "GEMINI_BASE_URL" ) ) ) {
 		o.baseUrl = envOr( "GEMINI_BASE_URL" );
 	}
@@ -90,9 +90,9 @@ function skip( required string reason ) {
 	abort;
 }
 
-/** Wait between steps, as the Rig example does; RIG_EXAMPLE_FAST=1 skips it. */
+/** Wait between steps, as the Rig example does; AI_EXAMPLE_FAST=1 skips it. */
 function pause( required numeric ms ) {
-	if ( envOr( "RIG_EXAMPLE_FAST" ) != "1" ) {
+	if ( envOr( "AI_EXAMPLE_FAST" ) != "1" ) {
 		sleep( arguments.ms );
 	}
 }

@@ -61,7 +61,7 @@ jobs:
       # `../RustCFML/crates/rustcfml-module`.
       - uses: actions/checkout@v5
         with:
-          path: rustcfml-rig
+          path: rustcfml-ai
 
       - uses: actions/checkout@v5
         with:
@@ -79,7 +79,7 @@ jobs:
       - name: Read the pinned toolchain
         id: toolchain
         shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-rig/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rustcfml-ai/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -126,7 +126,7 @@ jobs:
       # not built), clang on macOS, gcc on both Linux images.
       - name: Build and package the .rcx
         shell: bash
-        run: ./engine${{ matrix.exe }} ext build rustcfml-rig
+        run: ./engine${{ matrix.exe }} ext build rustcfml-ai
 
       # Loading it is the only check that means anything. A .rcx can be
       # perfectly well-formed and still fail to load — a missing system
@@ -139,15 +139,15 @@ jobs:
         shell: bash
         run: |
           set -e
-          RCX=$(ls rustcfml-rig/*.rcx)
+          RCX=$(ls rustcfml-ai/*.rcx)
           ./engine${{ matrix.exe }} ext install "$RCX"
           ./engine${{ matrix.exe }} ext list
-          bash rustcfml-rig/.github/smoke.sh "./engine${{ matrix.exe }}" "$RCX"
+          bash rustcfml-ai/.github/smoke.sh "./engine${{ matrix.exe }}" "$RCX"
 
       - name: Name the artifact for its platform
         shell: bash
         run: |
-          RCX=$(ls rustcfml-rig/*.rcx)
+          RCX=$(ls rustcfml-ai/*.rcx)
           BASE=$(basename "$RCX" .rcx)
           mkdir -p dist
           cp "$RCX" "dist/${BASE}-${{ matrix.name }}.rcx"
@@ -175,13 +175,13 @@ jobs:
 
       # The file names carry Cargo.toml's version, the release carries the
       # tag's. A tag pushed without bumping Cargo.toml would publish
-      # rig-0.1.0-*.rcx under v0.2.0, so the two must agree.
+      # ai-0.1.0-*.rcx under v0.2.0, so the two must agree.
       - name: Collect
         run: |
           mkdir -p release
           find artifacts -name '*.rcx' -exec cp {} release/ \;
           ls -l release
-          want="rig-${GITHUB_REF_NAME#v}-"
+          want="ai-${GITHUB_REF_NAME#v}-"
           for f in release/*.rcx; do
             case "$(basename "$f")" in
               "$want"*) ;;
@@ -197,7 +197,7 @@ jobs:
             Install the file for **your platform** into a stock RustCFML engine:
 
             ```sh
-            rustcfml ext install rig-<version>-linux-x86_64.rcx --user
+            rustcfml ext install ai-<version>-linux-x86_64.rcx --user
             rustcfml ext list
             ```
 

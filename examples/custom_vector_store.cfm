@@ -5,18 +5,18 @@
  * in the database.
  * Mirrors Rig's examples/custom_vector_store, which implements Rig's
  * VectorStoreIndex on Redis vector sets. Optional: set
- * RIG_VECTOR_DATASOURCE to a datasource name or a URL such as
+ * AI_VECTOR_DATASOURCE to a datasource name or a URL such as
  * mysql://user:password@localhost:3306/database; without it the example
  * says so and stops.
  */
 include "_provider.cfm";
 
-datasource = envOr( "RIG_VECTOR_DATASOURCE" );
+datasource = envOr( "AI_VECTOR_DATASOURCE" );
 if ( !len( datasource ) ) {
-	skip( "set RIG_VECTOR_DATASOURCE to a MariaDB 11.7+ datasource name or mysql:// URL" );
+	skip( "set AI_VECTOR_DATASOURCE to a MariaDB 11.7+ datasource name or mysql:// URL" );
 }
 
-store = new support.MariaDbVectorStore( embedModel, datasource, envOr( "RIG_VECTOR_TABLE", "rig_vectors" ) ).reset();
+store = new support.MariaDbVectorStore( embedModel, datasource, envOr( "AI_VECTOR_TABLE", "rig_vectors" ) ).reset();
 documents = [
 	{ title = "Rust Programming", content = "Rust is a systems programming language focused on safety and performance." },
 	{ title = "Haskell Programming", content = "Haskell is a functional programming language known for its category theory informed abstractions" },

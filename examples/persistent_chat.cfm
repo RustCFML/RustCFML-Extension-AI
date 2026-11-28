@@ -4,11 +4,11 @@
  * directory after each run, and a new agent on the same store carries on.
  * Mirrors Rig's crates/rig-agent/examples/persistent_chat. Rig also shows
  * the same store reached asynchronously; CFML calls are synchronous, so
- * that half has no counterpart here. RIG_CHAT_DIR sets the directory.
+ * that half has no counterpart here. AI_CHAT_DIR sets the directory.
  */
 include "_provider.cfm";
 
-dir = envOr( "RIG_CHAT_DIR", getTempDirectory() & "persistent_chat" );
+dir = envOr( "AI_CHAT_DIR", getTempDirectory() & "persistent_chat" );
 if ( directoryExists( dir ) ) {
 	directoryDelete( dir, true );
 }

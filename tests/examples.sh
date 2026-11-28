@@ -11,7 +11,7 @@
 #
 #   ./tests/examples.sh              build, install, run them all
 #   ./tests/examples.sh rag chain    run only these
-#   RIG_VECTOR_DATASOURCE=mysql://user:pass@host:3306/db ./tests/examples.sh
+#   AI_VECTOR_DATASOURCE=mysql://user:pass@host:3306/db ./tests/examples.sh
 #                                    include custom_vector_store's MariaDB store
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 # a stale .rcx passes or fails for the wrong reason.
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 build_log=$(rustcfml ext build . 2>&1) || { echo "$build_log"; echo "ext build failed"; exit 1; }
-rustcfml ext install "rig-${version}.rcx" --user >/dev/null || { echo "install of rig-${version}.rcx failed"; exit 1; }
+rustcfml ext install "ai-${version}.rcx" --user >/dev/null || { echo "install of ai-${version}.rcx failed"; exit 1; }
 
 # Only the PID started here is ever killed.
 portfile=tests/.examples-server
@@ -40,18 +40,18 @@ base="http://127.0.0.1:$(cat "$portfile")"
 # settings never reach a test run.
 run_env=(
   env -i PATH="$PATH" HOME="$HOME" TMPDIR="$scratch"
-  RIG_PROVIDER=openai-compatible RIG_BASE_URL="$base/examples/v1" RIG_API_KEY=test-key
-  RIG_MODEL=fake-chat RIG_EMBED_MODEL=fake-embed RIG_TIMEOUT=20000
+  AI_PROVIDER=openai-compatible AI_BASE_URL="$base/examples/v1" AI_API_KEY=test-key
+  AI_MODEL=fake-chat AI_EMBED_MODEL=fake-embed AI_TIMEOUT=20000
   GEMINI_API_KEY=test-key GEMINI_BASE_URL="$base/examples"
-  RIG_MCP_URL="$base/examples/mcp" JEV_TOKEN=test-token JEV_BASE_URL="$base/examples/jev"
+  AI_MCP_URL="$base/examples/mcp" JEV_TOKEN=test-token JEV_BASE_URL="$base/examples/jev"
   LITELLM_API_KEY=unused LITELLM_BASE_URL="$base/examples/v1" LITELLM_MODEL=fake-chat
   OPENAI_API_KEY=test-key OPENAI_BASE_URL="$base/examples/v1" OPENAI_MODEL=fake-chat
-  RIG_EXAMPLE_FAST=1 RIG_CUT_AT=40
+  AI_EXAMPLE_FAST=1 AI_CUT_AT=40
 )
 
 # custom_vector_store needs a MariaDB 11.7+; it runs when the caller names one.
-if [ -n "${RIG_VECTOR_DATASOURCE:-}" ]; then
-  run_env+=( RIG_VECTOR_DATASOURCE="$RIG_VECTOR_DATASOURCE" )
+if [ -n "${AI_VECTOR_DATASOURCE:-}" ]; then
+  run_env+=( AI_VECTOR_DATASOURCE="$AI_VECTOR_DATASOURCE" )
 fi
 
 # Terminal input for the interactive examples, one line per \n.

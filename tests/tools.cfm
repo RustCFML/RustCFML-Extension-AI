@@ -125,7 +125,7 @@ check( "the turn cap stops a model that never answers", function() {
 	var agent = fake().model( "fake-chat" ).agent()
 		.tool( "weather", "w", cityTool, function( city ) { calls++; return "again"; } )
 		.maxTurns( 3 );
-	var msg = raises( "rig.maxTurns", function() { agent.run( "[[loop]]" ); } );
+	var msg = raises( "ai.maxTurns", function() { agent.run( "[[loop]]" ); } );
 	truthy( findNoCase( "3 turn", msg ), msg );
 	eq( calls, 3, "tools ran once per turn" );
 	var r = agent.run( "[[loop]]", { onMaxTurns = "return" } );

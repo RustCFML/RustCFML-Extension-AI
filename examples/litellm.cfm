@@ -14,7 +14,7 @@ if ( !len( envOr( "LITELLM_API_KEY" ) ) ) {
 proxy = AI( "openai-compatible", {
 	baseUrl = envOr( "LITELLM_BASE_URL", "http://localhost:4000/v1" ),
 	apiKey = envOr( "LITELLM_API_KEY" ),
-	timeout = val( envOr( "RIG_TIMEOUT", 120000 ) )
+	timeout = val( envOr( "AI_TIMEOUT", 120000 ) )
 } );
 
 say( proxy.model( envOr( "LITELLM_MODEL", "rig-chat" ) ).agent()

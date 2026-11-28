@@ -7,8 +7,8 @@
  * "agent" mode is a streamed run. The toolCallStart/Delta/End hooks see the
  * pieces, and the partial arguments parsed so far.
  *
- *   RIG_STREAM_MODE   core | agent | both (default)
- *   RIG_STOP_AFTER    stop the agent run after this many argument fragments
+ *   AI_STREAM_MODE   core | agent | both (default)
+ *   AI_STOP_AFTER    stop the agent run after this many argument fragments
  *
  * Rig's flag for Anthropic's tool-input streaming has no counterpart; set
  * the provider's anthropicBeta option instead.
@@ -17,8 +17,8 @@ include "_provider.cfm";
 
 files = {};
 executed = [];
-mode = envOr( "RIG_STREAM_MODE", "both" );
-stopAfter = val( envOr( "RIG_STOP_AFTER", 0 ) );
+mode = envOr( "AI_STREAM_MODE", "both" );
+stopAfter = val( envOr( "AI_STOP_AFTER", 0 ) );
 started = getTickCount();
 stamp = function() { return "[#getTickCount() - started#ms]"; };
 

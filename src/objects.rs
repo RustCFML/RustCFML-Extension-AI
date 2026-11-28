@@ -2,7 +2,7 @@
 //! `AIAgent` (a builder over a model).
 //!
 //! Mutators return `this` so calls chain; terminals return data. Every
-//! terminal has a deadline and raises a catchable `rig.*` error.
+//! terminal has a deadline and raises a catchable `ai.*` error.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -56,7 +56,7 @@ const STREAM_EVENTS: &[&str] = &[
 /// The method a hook's `{ model = someAIModel }` is resolved through. A
 /// native object cannot be read back from a `Value`, so the model puts its
 /// backend in a slot on this thread and the bridge takes it straight after.
-pub const HANDOFF_METHOD: &str = "__rigHandoff";
+pub const HANDOFF_METHOD: &str = "__aiHandoff";
 
 /// A model handed over through [`HANDOFF_METHOD`]: its backend, and its own
 /// `maxTokens` default, which a provider such as Anthropic cannot do without.

@@ -5,7 +5,7 @@
  * input_type "search_document" for the documents and "search_query" for the
  * query; embed() has no per-call input type, so both are embedded plainly,
  * with whichever embedding provider is configured (Cohere's included, as
- * RIG_EMBED_PROVIDER=cohere).
+ * AI_EMBED_PROVIDER=cohere).
  */
 include "_provider.cfm";
 

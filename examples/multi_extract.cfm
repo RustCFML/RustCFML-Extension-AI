@@ -19,7 +19,7 @@ extractWithRetries = function( required any agent, required string text, numeric
 	for ( var attempt = 0; attempt <= arguments.retries; attempt++ ) {
 		try {
 			return arguments.agent.run( arguments.text ).output;
-		} catch ( "rig.output" e ) {
+		} catch ( "ai.output" e ) {
 			if ( attempt == arguments.retries ) {
 				rethrow;
 			}

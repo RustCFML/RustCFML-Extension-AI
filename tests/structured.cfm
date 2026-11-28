@@ -23,8 +23,8 @@ check( "invalid JSON is retried once, then accepted", function() {
 	eq( r.usage.totalTokens, 30, "both turns counted" );
 } );
 
-check( "still invalid after the retry is a rig.output error", function() {
-	var msg = raises( "rig.output", function() {
+check( "still invalid after the retry is an ai.output error", function() {
+	var msg = raises( "ai.output", function() {
 		fake().model( "fake-chat" ).agent().output( person ).run( "[[alwaysbad]]" );
 	} );
 	truthy( findNoCase( "this is not json", msg ), msg );

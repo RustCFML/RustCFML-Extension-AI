@@ -25,30 +25,30 @@ Every example reads its provider and models from the environment, through
 
 | variable | default | |
 |---|---|---|
-| `RIG_PROVIDER` | `openai-compatible` | or a vendor: `openai`, `anthropic`, `gemini`, `ollama`, `openrouter`, … |
-| `RIG_BASE_URL` | `https://api.openai.com/v1` for `openai-compatible` | a vendor knows its own |
-| `RIG_API_KEY` | `OPENAI_API_KEY` for `openai-compatible` | a vendor reads its own variable (`ANTHROPIC_API_KEY`, …) |
-| `RIG_MODEL` | `gpt-5.4-mini` | |
-| `RIG_EMBED_PROVIDER`, `RIG_EMBED_BASE_URL`, `RIG_EMBED_API_KEY` | the chat settings | for the examples that embed |
-| `RIG_EMBED_MODEL` | `text-embedding-3-small` | |
-| `RIG_TIMEOUT` | `120000` | milliseconds per call |
+| `AI_PROVIDER` | `openai-compatible` | or a vendor: `openai`, `anthropic`, `gemini`, `ollama`, `openrouter`, … |
+| `AI_BASE_URL` | `https://api.openai.com/v1` for `openai-compatible` | a vendor knows its own |
+| `AI_API_KEY` | `OPENAI_API_KEY` for `openai-compatible` | a vendor reads its own variable (`ANTHROPIC_API_KEY`, …) |
+| `AI_MODEL` | `gpt-5.4-mini` | |
+| `AI_EMBED_PROVIDER`, `AI_EMBED_BASE_URL`, `AI_EMBED_API_KEY` | the chat settings | for the examples that embed |
+| `AI_EMBED_MODEL` | `text-embedding-3-small` | |
+| `AI_TIMEOUT` | `120000` | milliseconds per call |
 | `GEMINI_API_KEY`, `GEMINI_BASE_URL` | | the `gemini_*` examples, which need Gemini itself |
-| `RIG_EXAMPLE_FAST` | | `1` skips the pauses some examples make between steps |
+| `AI_EXAMPLE_FAST` | | `1` skips the pauses some examples make between steps |
 
 ```sh
 # Anthropic for chat, OpenAI for embeddings
-RIG_PROVIDER=anthropic RIG_MODEL=claude-sonnet-4-6 \
-RIG_EMBED_PROVIDER=openai-compatible RIG_EMBED_API_KEY=$OPENAI_API_KEY \
+AI_PROVIDER=anthropic AI_MODEL=claude-sonnet-4-6 \
+AI_EMBED_PROVIDER=openai-compatible AI_EMBED_API_KEY=$OPENAI_API_KEY \
 rustcfml examples/rag.cfm
 
 # Ollama for both
-RIG_BASE_URL=http://localhost:11434/v1 RIG_MODEL=qwen3:4b RIG_EMBED_MODEL=nomic-embed-text \
+AI_BASE_URL=http://localhost:11434/v1 AI_MODEL=qwen3:4b AI_EMBED_MODEL=nomic-embed-text \
 rustcfml examples/rag.cfm
 ```
 
 `rustcfml` takes no script arguments, so where a Rig example takes a
 command-line flag the CFML one reads a variable instead; each file's header
-names its own (`RIG_STREAM_MODE`, `RIG_PROBE_MODE`, `RIG_PDF`, …). The chat
+names its own (`AI_STREAM_MODE`, `AI_PROBE_MODE`, `AI_PDF`, …). The chat
 examples (`calculator_chatbot`, `multi_agent`, `pdf_agent`,
 `agent_with_echochambers`, `typesafeai_chat`) and the approval examples read
 the terminal with `readline()`; an empty line or the end of input quits.
@@ -91,7 +91,7 @@ words with the question; it also serves media, MCP, Gemini's `countTokens`
 and a stand-in for typesafe.ai's Jev. Interactive examples get scripted
 terminal input. An example passes when it exits cleanly with no CFML error.
 `custom_vector_store` and `agent_with_echochambers` skip without their
-services; `RIG_VECTOR_DATASOURCE=mysql://…` includes the first.
+services; `AI_VECTOR_DATASOURCE=mysql://…` includes the first.
 
 The fake shows that each example runs its whole path through the extension;
 it says nothing about how a real model answers.
@@ -100,7 +100,7 @@ it says nothing about how a real model answers.
 
 On 2026-11-27 the examples that chat were run against one live
 OpenAI-compatible server: vLLM serving a Qwen 27B model (it reports its
-reasoning separately), through `RIG_BASE_URL` and `RIG_MODEL`, with no key.
+reasoning separately), through `AI_BASE_URL` and `AI_MODEL`, with no key.
 That server has no embeddings endpoint, so the examples that embed used the
 fake provider's embeddings beside the live chat model, and those that only
 embed were not run live.
@@ -175,8 +175,8 @@ extension for that example.
 | `agent_with_durable_approval` | [agent_with_durable_approval.cfm](agent_with_durable_approval.cfm) | A run waiting for approval saved to a file, reloaded and decided: approve, deny, edit, abort | Ported (edit through a `toolCall` hook on resume: feature added) |
 | `agent_with_echochambers` | [agent_with_echochambers.cfm](agent_with_echochambers.cfm) | A chatbot whose tools call the EchoChambers API | Ported; not run against the real service (needs `ECHOCHAMBERS_API_KEY`) |
 | `agent_with_human_in_the_loop` | [agent_with_human_in_the_loop.cfm](agent_with_human_in_the_loop.cfm) | A person approves, denies, edits or aborts each tool call at the terminal | Ported (feature added: `toolCall` hook) |
-| `agent_with_loaders` | [agent_with_loaders.cfm](agent_with_loaders.cfm) | Files from a glob as an agent's context | Ported with differences: loads this folder's `agent_with_*.cfm` (Rig's glob matches nothing in its repo) (feature added: `rigLoad()`) |
-| `agent_with_memory` | [agent_with_memory.cfm](agent_with_memory.cfm) | A conversation kept across prompts in a store | Ported (`RIG_STREAM=1` for `--stream`) |
+| `agent_with_loaders` | [agent_with_loaders.cfm](agent_with_loaders.cfm) | Files from a glob as an agent's context | Ported with differences: loads this folder's `agent_with_*.cfm` (Rig's glob matches nothing in its repo) (feature added: `aiLoad()`) |
+| `agent_with_memory` | [agent_with_memory.cfm](agent_with_memory.cfm) | A conversation kept across prompts in a store | Ported (`AI_STREAM=1` for `--stream`) |
 | `agent_with_retry_hook` | [agent_with_retry_hook.cfm](agent_with_retry_hook.cfm) | A hook retries a finished turn with feedback, within a retry limit | Ported with differences: looks for the marker its prompt produces (Rig's looks for `RETRY:` and never fires) (feature added: `response` hook) |
 | `agent_with_tools` | [agent_with_tools.cfm](agent_with_tools.cfm) | Tools defined at run time: name, description, schema, closure | Ported |
 | `agent_with_tools_otel` | — | A calculator agent traced to an OpenTelemetry collector | Not applicable: Rust's `tracing`/OTLP stack; the agent itself is `agent_with_agent_tool`'s calculator |
@@ -187,9 +187,9 @@ extension for that example.
 | `chain` | [chain.cfm](chain.cfm) | Retrieval in front of the prompt, with a fallback if it fails | Ported |
 | `cohere_image_embeddings` | — | An image embedded with Cohere Embed v3 | Needs feature: image embeddings (Rig's `ImageEmbedding` on Cohere's native `/v1/embed`; the extension reaches Cohere through its OpenAI-compatible endpoint, which takes text only) |
 | `complex_agentic_loop_claude` | [complex_agentic_loop_claude.cfm](complex_agentic_loop_claude.cfm) | An orchestrator with sub-agents, a knowledge-base search and a think tool | Ported (any provider; Rig uses Claude) |
-| `custom_vector_store` | [custom_vector_store.cfm](custom_vector_store.cfm) | Your own vector store behind the index interface | Ported with differences: MariaDB's `VECTOR` column ([support/MariaDbVectorStore.cfc](support/MariaDbVectorStore.cfc)) where Rig uses Redis; optional, needs `RIG_VECTOR_DATASOURCE` |
-| `debate` | [debate.cfm](debate.cfm) | Two agents debate for four rounds | Ported with differences: one provider for both sides unless `RIG_DEBATE_*` names another (Rig: OpenAI against Cohere) |
-| `documents` | — | Not an example: the PDF `pdf_agent` reads | Not applicable: data; `pdf_agent` uses [data/rig-notes.pdf](data/rig-notes.pdf) or `RIG_PDF` |
+| `custom_vector_store` | [custom_vector_store.cfm](custom_vector_store.cfm) | Your own vector store behind the index interface | Ported with differences: MariaDB's `VECTOR` column ([support/MariaDbVectorStore.cfc](support/MariaDbVectorStore.cfc)) where Rig uses Redis; optional, needs `AI_VECTOR_DATASOURCE` |
+| `debate` | [debate.cfm](debate.cfm) | Two agents debate for four rounds | Ported with differences: one provider for both sides unless `AI_DEBATE_*` names another (Rig: OpenAI against Cohere) |
+| `documents` | — | Not an example: the PDF `pdf_agent` reads | Not applicable: data; `pdf_agent` uses [data/rig-notes.pdf](data/rig-notes.pdf) or `AI_PDF` |
 | `enum_dispatch` | — | Choosing a provider at run time through Rust enum dispatch | Not applicable: a Rust type-system pattern; `AI( provider )` takes a string |
 | `extractor` | [extractor.cfm](extractor.cfm) | A typed Person record out of free text, with token usage | Ported |
 | `force_tool_first_turn` | [force_tool_first_turn.cfm](force_tool_first_turn.cfm) | Forcing a tool on the first turn only, and why every turn loops | Ported (feature added: `request` hook) |
@@ -210,14 +210,14 @@ extension for that example.
 | `openai_agent_completions_api_otel` | [openai_agent_completions_api_otel.cfm](openai_agent_completions_api_otel.cfm) | An agent on OpenAI's Chat Completions API rather than Responses | Ported with differences: no OpenTelemetry tracing |
 | `openai_streaming_per_call_usage` | [openai_streaming_per_call_usage.cfm](openai_streaming_per_call_usage.cfm) | Token usage per model call in a streamed tool run | Ported (features added: per-call usage, `turnUsage`, hooks) |
 | `otel` | — | Not an example: an OpenTelemetry collector's configuration | Not applicable: configuration for the `_otel` examples |
-| `pdf_agent` | [pdf_agent.cfm](pdf_agent.cfm) | Chat with a PDF: load, chunk, embed, answer from the nearest chunk | Ported with differences: chunks each page (Rig chunks the joined text); configured providers (Rig: Ollama) (feature added: `rigLoad()` PDF text) |
+| `pdf_agent` | [pdf_agent.cfm](pdf_agent.cfm) | Chat with a PDF: load, chunk, embed, answer from the nearest chunk | Ported with differences: chunks each page (Rig chunks the joined text); configured providers (Rig: Ollama) (feature added: `aiLoad()` PDF text) |
 | `rag` | [rag.cfm](rag.cfm) | Answers from definitions found by vector search before each call | Ported (feature added: `request` hook `documents`) |
 | `rag_dynamic_tools` | [rag_dynamic_tools.cfm](rag_dynamic_tools.cfm) | The tools offered chosen by vector search over their descriptions | Ported (feature added: `request` hook `tools`) |
 | `reasoning_loop` | [reasoning_loop.cfm](reasoning_loop.cfm) | An extractor plans steps, a tool agent carries them out | Ported |
 | `request_hook` | [request_hook.cfm](request_hook.cfm) | Four stacked hooks: log, add a document, lower temperature, count calls | Ported (feature added: hooks, run `hooks` option) |
 | `reqwest_middleware` | — | A custom HTTP client with retry middleware | Not applicable: Rust's HTTP middleware stack; retrying is `retry_transient_failures` |
 | `retry_transient_failures` | [retry_transient_failures.cfm](retry_transient_failures.cfm) | Sending again after a rate limit or server error | Ported with differences: doubling waits; errors carry the HTTP status in the message but not `Retry-After` |
-| `rmcp` | [rmcp.cfm](rmcp.cfm) | An agent with an MCP server's tools | Ported with differences: tools, not resources (the memo is a document); the server is `RIG_MCP_URL` (Rig starts its own) |
+| `rmcp` | [rmcp.cfm](rmcp.cfm) | An agent with an MCP server's tools | Ported with differences: tools, not resources (the memo is a document); the server is `AI_MCP_URL` (Rig starts its own) |
 | `sentiment_classifier` | [sentiment_classifier.cfm](sentiment_classifier.cfm) | One sentence into a sentiment enum | Ported |
 | `tool_result_outcomes` | [tool_result_outcomes.cfm](tool_result_outcomes.cfm) | A fatal tool failure stops the run; a recoverable one reaches the model | Ported with differences: a failure's code travels as the CFML error type, and the model sees the error message (Rig sends separate feedback text) (feature added: `toolResult` hook `stop`) |
 | `transcription` | [transcription.cfm](transcription.cfm) | An audio file transcribed by speech-to-text models | Ported with differences: the configured provider and Gemini (Rig tries seven); without a file, speaks one first (feature added: `transcribe()`) |

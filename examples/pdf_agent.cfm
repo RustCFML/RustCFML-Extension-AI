@@ -5,13 +5,13 @@
  * quit.
  * Mirrors Rig's examples/pdf_agent (PdfFileLoader, chunks of 2000
  * characters, dynamic_context(1) and the CLI chatbot; Ollama there, the
- * configured providers here). RIG_PDF names the file; the default is a
+ * configured providers here). AI_PDF names the file; the default is a
  * short document in examples/data.
  */
 include "_provider.cfm";
 
-file = envOr( "RIG_PDF", examplesDir & "data/rig-notes.pdf" );
-pages = rigLoad( file );
+file = envOr( "AI_PDF", examplesDir & "data/rig-notes.pdf" );
+pages = aiLoad( file );
 if ( !arrayLen( pages ) ) {
 	throw( type = "example.pdf", message = "no PDF at " & file );
 }

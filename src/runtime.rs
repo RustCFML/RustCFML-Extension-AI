@@ -25,7 +25,7 @@ pub fn handle() -> Result<&'static tokio::runtime::Handle, AiError> {
         .get_or_init(|| {
             let (tx, rx) = channel();
             let spawned = std::thread::Builder::new()
-                .name("rig-service".into())
+                .name("ai-service".into())
                 .spawn(move || {
                     let rt = match tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -33,7 +33,9 @@ pub fn handle() -> Result<&'static tokio::runtime::Handle, AiError> {
                     {
                         Ok(rt) => rt,
                         Err(e) => {
-                            let _ = tx.send(Err(format!("could not start the rig runtime: {e}")));
+                            let _ = tx.send(Err(format!(
+                                "could not start the AI extension runtime: {e}"
+                            )));
                             return;
                         }
                     };
@@ -43,10 +45,13 @@ pub fn handle() -> Result<&'static tokio::runtime::Handle, AiError> {
                     rt.block_on(std::future::pending::<()>());
                 });
             if let Err(e) = spawned {
-                return Err(format!("could not start the rig service thread: {e}"));
+                return Err(format!(
+                    "could not start the AI extension service thread: {e}"
+                ));
             }
-            rx.recv()
-                .unwrap_or_else(|_| Err("the rig service thread died while starting".into()))
+            rx.recv().unwrap_or_else(|_| {
+                Err("the AI extension service thread died while starting".into())
+            })
         })
         .as_ref()
         .map_err(|e| AiError::config(e.clone()))

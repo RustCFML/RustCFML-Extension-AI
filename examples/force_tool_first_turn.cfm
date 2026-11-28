@@ -23,7 +23,7 @@ try {
 		.on( "request", function( e ) { return { toolChoice = "required" }; } )
 		.run( prompt );
 	say( "  unexpectedly finished" );
-} catch ( "rig.maxTurns" e ) {
+} catch ( "ai.maxTurns" e ) {
 	say( "  hit the max-turns limit after 4 model calls: the model can never answer in text while a tool is required" );
 }
 

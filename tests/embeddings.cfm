@@ -38,7 +38,7 @@ check( "one OpenAI-compatible base URL serves chat and embeddings", function() {
 } );
 
 check( "a server that ignores the requested width is caught, not stored", function() {
-	var msg = raises( "rig.provider", function() {
+	var msg = raises( "ai.provider", function() {
 		fake().model( "fake-embed" ).embed( "[[ignore-dims]] x", { dimensions = 16 } );
 	} );
 	truthy( findNoCase( "16", msg ), msg );
@@ -49,7 +49,7 @@ check( "an empty batch is refused before any request", function() {
 } );
 
 check( "Anthropic has no embeddings endpoint and says so", function() {
-	var msg = raises( "rig.request", function() {
+	var msg = raises( "ai.request", function() {
 		AI( "anthropic", { apiKey = "k", baseUrl = BASE } ).model( "x" ).embed( "hi" );
 	} );
 	truthy( findNoCase( "embeddings", msg ), msg );

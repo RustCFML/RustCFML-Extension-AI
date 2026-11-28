@@ -15,7 +15,7 @@ check( "a prefix keeps MCP tool names apart from local ones", function() {
 } );
 
 check( "an unreachable MCP server is a clear error", function() {
-	var msg = raises( "rig.connection", function() {
+	var msg = raises( "ai.connection", function() {
 		fake().model( "fake-chat" ).agent().mcp( "http://127.0.0.1:1/mcp", { timeout = 3000 } ).run( "hi" );
 	} );
 	truthy( findNoCase( "127.0.0.1:1", msg ), msg );

@@ -2,8 +2,8 @@
 <cfscript>
 writeOutput( "basics: entry points, chat, errors" & chr(10) );
 
-check( "rigVersion() reports the extension and Rig", function() {
-	var v = rigVersion();
+check( "aiVersion() reports the extension and Rig", function() {
+	var v = aiVersion();
 	eq( v.extension, "0.1.0", "extension" );
 	eq( v.rig, "0.47.1", "rig" );
 	truthy( arrayFind( v.formats, "anthropic" ), "formats lists anthropic" );
@@ -85,45 +85,45 @@ check( "chat() with declared tools returns the calls without running them", func
 	eq( r.toolCalls[1].args.q, "rig", "args" );
 } );
 
-check( "a 401 is a rig.auth error", function() {
-	raises( "rig.auth", function() { fake().model( "fake-chat" ).chat( "[[auth]]" ); } );
+check( "a 401 is an ai.auth error", function() {
+	raises( "ai.auth", function() { fake().model( "fake-chat" ).chat( "[[auth]]" ); } );
 } );
 
-check( "a timeout is a catchable rig.timeout error, not a hang", function() {
+check( "a timeout is a catchable ai.timeout error, not a hang", function() {
 	var started = getTickCount();
-	var msg = raises( "rig.timeout", function() {
+	var msg = raises( "ai.timeout", function() {
 		fake().model( "fake-chat" ).chat( "[[slow]]", { timeout = 500 } );
 	} );
 	truthy( getTickCount() - started < 2500, "returned promptly (#getTickCount() - started#ms)" );
 	truthy( findNoCase( "500ms", msg ), msg );
 } );
 
-check( "a wrong base URL is a clear rig.connection error naming it", function() {
-	var msg = raises( "rig.connection", function() {
+check( "a wrong base URL is a clear ai.connection error naming it", function() {
+	var msg = raises( "ai.connection", function() {
 		AI( "openai-compatible", { baseUrl = "http://127.0.0.1:1/v1", timeout = 5000 } ).model( "m" ).chat( "hi" );
 	} );
 	truthy( findNoCase( "127.0.0.1:1", msg ), msg );
 } );
 
 check( "an unknown vendor with a base URL is still an error, not a silent gateway", function() {
-	raises( "rig.config", function() { AI( "geminy", { baseUrl = BASE } ); } );
+	raises( "ai.config", function() { AI( "geminy", { baseUrl = BASE } ); } );
 	eq( AI( BASE & "/v1", { provider = "litellm" } ).info().format, "openai", "a URL with a label is a gateway" );
 	eq( fake().model( "fake-chat" ).chat( "[[route]]" ).text, "route: openai-chat", "the generic gateway's endpoint" );
 } );
 
 check( "an unknown vendor lists the ones Rig knows", function() {
-	var msg = raises( "rig.config", function() { AI( "no-such-vendor" ); } );
+	var msg = raises( "ai.config", function() { AI( "no-such-vendor" ); } );
 	truthy( findNoCase( "anthropic", msg ) && findNoCase( "openai-compatible", msg ), msg );
 } );
 
 check( "a generic gateway without a base URL says what it needs", function() {
-	var msg = raises( "rig.config", function() { AI( "openai-compatible" ); } );
+	var msg = raises( "ai.config", function() { AI( "openai-compatible" ); } );
 	truthy( findNoCase( "baseUrl", msg ), msg );
 } );
 
 check( "a vendor that needs a key and has none says which variables it read", function() {
 	if ( structKeyExists( server.system.environment, "MISTRAL_API_KEY" ) ) return;
-	var msg = raises( "rig.auth", function() { AI( "mistral" ); } );
+	var msg = raises( "ai.auth", function() { AI( "mistral" ); } );
 	truthy( findNoCase( "MISTRAL_API_KEY", msg ), msg );
 } );
 

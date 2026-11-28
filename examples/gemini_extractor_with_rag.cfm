@@ -4,7 +4,7 @@
  * found by vector search and given as context.
  * Mirrors Rig's examples/gemini_extractor_with_rag: Gemini embeddings and
  * chat, an extractor, and dynamic_context(3). Needs GEMINI_API_KEY.
- * RIG_GEMINI_MODEL and RIG_GEMINI_EMBED_MODEL override the models.
+ * AI_GEMINI_MODEL and AI_GEMINI_EMBED_MODEL override the models.
  */
 include "_provider.cfm";
 
@@ -20,7 +20,7 @@ questions = [
 	{ id = "question_3", text = "Which technical skills do you have related to the job offer?",
 		answer_options = "Open question. Examples are: Python, SQL, Excel, Git, CI, PLC/HMI troubleshooting (Siemens/Allen-Bradley basics)" }
 ];
-index = new support.VectorIndex( g.model( envOr( "RIG_GEMINI_EMBED_MODEL", "gemini-embedding-001" ) ) ).addAll( questions.map( function( q ) {
+index = new support.VectorIndex( g.model( envOr( "AI_GEMINI_EMBED_MODEL", "gemini-embedding-001" ) ) ).addAll( questions.map( function( q ) {
 	return { id = q.id, document = q, texts = [ q.id, q.text, q.answer_options ] };
 } ) );
 
@@ -42,7 +42,7 @@ responses = {
 	},
 	required = [ "responses" ]
 };
-questionnaire = g.model( envOr( "RIG_GEMINI_MODEL", "gemini-2.5-flash" ) ).agent()
+questionnaire = g.model( envOr( "AI_GEMINI_MODEL", "gemini-2.5-flash" ) ).agent()
 	.instructions( extractorInstructions( "You are a questionnaire assistant provided by the procurement department to assist the user "
 		& "in answering the questions. You are provided with the questions and based on the information available, you must answer "
 		& "the questions with the right format. Use the answer ID field to map the answer to the right question ID. Answer as much "

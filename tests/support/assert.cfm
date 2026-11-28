@@ -4,9 +4,9 @@
 // tests/run.sh sees it.
 request.failures = 0;
 request.passes = 0;
-BASE = structKeyExists( server.system.environment, "RIG_TEST_BASE" ) ? server.system.environment.RIG_TEST_BASE : "";
+BASE = structKeyExists( server.system.environment, "AI_TEST_BASE" ) ? server.system.environment.AI_TEST_BASE : "";
 if ( !len( BASE ) ) {
-	throw( message = "RIG_TEST_BASE is not set: run the suite with tests/run.sh" );
+	throw( message = "AI_TEST_BASE is not set: run the suite with tests/run.sh" );
 }
 
 function check( required string label, required any body ) {

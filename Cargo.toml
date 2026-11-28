@@ -1,10 +1,10 @@
 [package]
-name         = "rustcfml-rig"
+name         = "rustcfml-ai"
 version      = "0.1.0"
 edition      = "2021"
 license      = "MIT"
-description  = "Rig for RustCFML: chat models, embeddings and tool-using agents from CFML, on any OpenAI-compatible endpoint, Anthropic, Gemini or Rig's built-in vendors."
-repository   = "https://github.com/RustCFML/RustCFML-Extension-RIG"
+description  = "AI for RustCFML, powered by Rig: chat models, embeddings and tool-using agents from CFML, on any OpenAI-compatible endpoint, Anthropic, Gemini or Rig's built-in vendors."
+repository   = "https://github.com/RustCFML/RustCFML-Extension-AI"
 readme       = "README.md"
 # Distributed as a `.rcx`, built per platform; never published to crates.io.
 publish      = false
