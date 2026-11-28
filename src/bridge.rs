@@ -88,6 +88,9 @@ impl<'a> Bridge<'a> {
         let handle = runtime::handle().map_err(|e| e.to_cfml())?;
         let task = handle.spawn(agent::run(spec, tx));
         let started = Instant::now();
+        // Once onDelta returns false it is not called again, even for
+        // fragments that were already queued when it asked to stop.
+        let mut deltas_wanted = true;
         loop {
             let left = deadline.saturating_sub(started.elapsed());
             match rx.recv_timeout(left) {
@@ -101,12 +104,13 @@ impl<'a> Bridge<'a> {
                     }
                 },
                 Ok(Event::Delta(text)) => {
-                    if let Some(f) = self.on_delta {
+                    if let Some(f) = self.on_delta.filter(|_| deltas_wanted) {
                         // A throwing onDelta ends the run with its own error:
                         // the caller's code failed, not the model. One that
                         // returns false stops the run and keeps what came.
                         match f.call_as_fn(&[self.ctx.string(&text)]) {
                             Ok(v) if v.kind() == abi::ty::BOOL && !v.is_true() => {
+                                deltas_wanted = false;
                                 self.stop.stop("onDelta returned false")
                             }
                             Ok(_) => {}

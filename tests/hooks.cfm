@@ -296,7 +296,9 @@ check( "an onDelta that returns false stops the stream and keeps what came", fun
 		if ( arrayLen( got ) == 2 ) return false;
 	} );
 	eq( r.stopReason, "stopped", "stopReason" );
-	truthy( arrayLen( got ) < 7, "stopped early: #arrayLen( got )# deltas" );
+	// Exactly two: onDelta is not called again after it returns false, even for
+	// fragments that had already arrived (the fake streams with no delay).
+	eq( arrayLen( got ), 2, "deltas after stopping" );
 } );
 
 check( "reasoning deltas reach reasoningDelta", function() {
