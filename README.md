@@ -45,7 +45,7 @@ Current build (v0.1.0):
 [windows-x86_64](https://github.com/RustCFML/RustCFML-Extension-AI/releases/download/v0.1.0/ai-0.1.0-windows-x86_64.rcx)
 
 …or drop it into your application's `extensions/` directory and check it into
-the project. Each file is about 6.5 MB and carries one platform's library.
+the project. Each file is 6.5–7.5 MB and carries one platform's library.
 Requires **RustCFML v0.753.0 or newer**; an older engine refuses to load it and
 says why.
 
