@@ -135,8 +135,19 @@ impl<'a> Bridge<'a> {
                     }
                 },
                 Ok(Event::Done(result)) => {
+                    let mut result = *result;
+                    // onDelta asked to stop, but the model had already
+                    // finished before the loop saw the flag (a fast stream):
+                    // the caller still stopped the run, so say so, whatever
+                    // the timing.
+                    if let Ok(o) = result.as_mut() {
+                        if !deltas_wanted && o.stop_reason == "complete" {
+                            o.stop_reason = "stopped";
+                            o.stop_detail = "onDelta returned false".into();
+                        }
+                    }
                     self.end_hooks(&result)?;
-                    return (*result).map_err(|e| e.to_cfml());
+                    return result.map_err(|e| e.to_cfml());
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     task.abort();
