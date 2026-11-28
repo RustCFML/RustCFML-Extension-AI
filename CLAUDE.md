@@ -29,17 +29,17 @@ machine's `stable` is older.
 
 | file | |
 |---|---|
-| `src/lib.rs` | `module!` (tier 3), the three BIFs, the version tests |
+| `src/lib.rs` | `module!` (tier 4: RustCFML v0.753.0+), the BIFs, the version tests |
 | `src/objects.rs` | the CFML classes and option parsing |
 | `src/agent.rs` | the agent loop: our own, over the completion API, on the service thread; hooks, budgets, stepping |
 | `src/bridge.rs` | the CFML-thread side of a run: tool dispatch, deltas, the deadline |
 | `src/backend/mod.rs` | the traits the rest of the crate uses (`Provider`, `ChatBackend`, `EmbedBackend`) |
 | `src/backend/rig.rs` | **the only file that names a Rig type**; also media models and `rigLoad()`'s loaders |
 | `src/types.rs` | our own message/request/turn/usage/error types |
-| `src/retain.rs` | how a CFML value is kept past its call (`Rooted` today; `Retained` when it lands) |
+| `src/retain.rs` | how a CFML value is kept past its call (`Rooted`) |
 | `src/mcp.rs` | MCP over Streamable HTTP via rig-rmcp/rmcp |
 | `src/schema.rs` | component metadata → tool JSON schemas |
-| `cfml/Invoker.cfc` | calls a tool inside CFML try/catch (see below) |
+| `docs/engine-abi.md` | what this extension needs from the engine, and what it still works around |
 
 ## Rules
 
@@ -71,14 +71,19 @@ machine's `stable` is older.
 
 ## Things that have already gone wrong here, or nearly
 
-* **A CFML error from a re-entrant call cannot be swallowed by Rust.** The
-  host stages it and raises it when the extension call returns, even if the
-  extension handled the `Err`. That is why tools go through
-  `cfml/Invoker.cfc`, which catches in CFML and returns `{ ok, value |
-  message, type }`. Do not "simplify" to `call_as_fn` + match on `Err`: the
-  tool error would end the run. Draft engine issue in docs/abi-proposal.md.
+* **A CFML error from a re-entrant call is raised when the extension call
+  returns unless it is taken**, even if the extension matched on the `Err`.
+  Tools and `needsApproval` predicates therefore run under `ctx.catching()`
+  (tier 4), which takes the error and hands it back as a `CfmlException`. Do
+  not "simplify" to `call_as_fn` + match on `Err`: the tool error would end
+  the run. Hooks and `onDelta` deliberately do not catch: one that throws ends
+  the run with its own error. A caught `ends_request()` (an abort or a
+  redirect) is rethrown, not turned into a tool error. (Before tier 4 this
+  needed a CFML try/catch shim, `cfml/Invoker.cfc`; it is gone.)
 * **`call_as_fn` is positional.** Tools take the model's object by name, so
-  the Invoker uses `argumentCollection`.
+  they are called with `call_as_fn_named` / `invoke_named` (the ABI form of
+  `argumentCollection`): any key order, and an optional argument can be left
+  out.
 * **rig-core's `rustls` feature pulls aws-lc.** Default features are off; our
   own reqwest runs rustls on ring (`rustls-no-provider` + installing ring's
   provider in `http_client()` and the MCP client). Check

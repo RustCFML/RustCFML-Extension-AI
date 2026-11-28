@@ -27,20 +27,10 @@ pub enum ToolImpl<'a> {
     Method { target: Value<'a>, method: String },
 }
 
-/// The CFML helper that calls a tool inside `try`/`catch`.
-///
-/// It has to be CFML. When CFML re-entered from an extension throws, the
-/// engine stages that error and raises it when the extension call returns —
-/// even if the extension handled the failure and carried on. A tool that
-/// throws must become a tool error the model sees, not the end of the run,
-/// so the exception has to be caught on the CFML side of the boundary.
-const INVOKER: &str = "rig.Invoker";
-
 pub struct Bridge<'a> {
     ctx: &'a Ctx,
     tools: HashMap<String, ToolImpl<'a>>,
     on_delta: Option<Value<'a>>,
-    invoker: Option<Value<'a>>,
     /// Hook handlers by lower-case event name, in registration order.
     hooks: HashMap<String, Vec<Value<'a>>>,
     /// `needsApproval` predicates by tool name.
@@ -62,7 +52,6 @@ impl<'a> Bridge<'a> {
             ctx,
             tools,
             on_delta,
-            invoker: None,
             hooks: HashMap::new(),
             predicates: HashMap::new(),
             pad: None,
@@ -228,25 +217,23 @@ impl<'a> Bridge<'a> {
         let Some(f) = self.predicates.get(&call.name).copied() else {
             return Ok(false);
         };
-        let invoker = self.invoker()?;
         let args = convert::to_cfml(self.ctx, &call.args)?;
-        let r = invoker.invoke("callFn", &[f, args])?;
-        if r.key("ok").is_true() {
-            return Ok(r.has_key("value") && r.key("value").is_true());
+        match self.ctx.catching(|| f.call_as_fn_named(args)) {
+            Ok(v) => Ok(!v.is_null() && v.is_true()),
+            // An abort or a redirect is not an error to report: end promptly.
+            Err(e) if e.ends_request() => Err(e.rethrow()),
+            Err(e) => Err(Error::custom(
+                if e.error_type.is_empty() {
+                    "Application".to_string()
+                } else {
+                    e.error_type.clone()
+                },
+                format!(
+                    "the needsApproval check for [{}] failed: {}",
+                    call.name, e.message
+                ),
+            )),
         }
-        let kind = r.key("type").to_string();
-        Err(Error::custom(
-            if kind.is_empty() {
-                "Application".to_string()
-            } else {
-                kind
-            },
-            format!(
-                "the needsApproval check for [{}] failed: {}",
-                call.name,
-                r.key("message")
-            ),
-        ))
     }
 
     /// The `end` hooks see how the run finished, or how it failed. What
@@ -265,17 +252,14 @@ impl<'a> Bridge<'a> {
         self.run_hooks("end", &payload).map(|_| ())
     }
 
-    fn invoker(&mut self) -> Result<Value<'a>> {
-        if let Some(v) = self.invoker {
-            return Ok(v);
-        }
-        let v = self.ctx.new_component(INVOKER, &[])?;
-        self.invoker = Some(v);
-        Ok(v)
-    }
-
     /// Run one tool. `Err` only for a failure of the machinery itself; a tool
     /// that throws is an `Ok` outcome marked as an error, for the model.
+    ///
+    /// The tool gets the model's arguments by name (`argumentCollection`), so
+    /// `function( city, days )` binds whatever order the keys arrive in and an
+    /// optional argument can be left out. Its CFML error is taken
+    /// (`ctx.catching`, extension tier 4), so the run goes on and nothing is
+    /// raised when the extension call returns.
     fn invoke(&mut self, call: &ToolCall) -> Result<ToolOutcome> {
         let started = Instant::now();
         let fail = |msg: String| ToolOutcome {
@@ -290,7 +274,6 @@ impl<'a> Bridge<'a> {
                 call.name, call.args
             )));
         }
-        let invoker = self.invoker()?;
         let ctx = self.ctx;
         let Some(imp) = self.tools.get(&call.name) else {
             return Ok(fail(format!(
@@ -299,43 +282,43 @@ impl<'a> Bridge<'a> {
             )));
         };
         let args = convert::to_cfml(ctx, &call.args)?;
-        let r = match imp {
-            ToolImpl::Fn(f) => invoker.invoke("callFn", &[*f, args])?,
+        let result = match imp {
+            ToolImpl::Fn(f) => ctx.catching(|| f.call_as_fn_named(args)),
             ToolImpl::Method { target, method } => {
-                invoker.invoke("callMethod", &[*target, ctx.string(method), args])?
+                ctx.catching(|| target.invoke_named(method, args))
             }
         };
         let ms = started.elapsed().as_millis() as u64;
-        if r.key("ok").is_true() {
-            let v = if r.has_key("value") {
-                r.key("value")
-            } else {
-                ctx.null()
-            };
-            let value = convert::to_json(v)?;
-            let content = match &value {
-                Json::String(s) => s.clone(),
-                Json::Null => "(no output)".to_string(),
-                other => other.to_string(),
-            };
-            Ok(ToolOutcome {
-                content,
-                value,
-                is_error: false,
-                ms,
-            })
-        } else {
-            let message = r.key("message").to_string();
-            let kind = r.key("type").to_string();
-            let mut o = fail(
-                if kind.is_empty() || kind.eq_ignore_ascii_case("application") {
-                    message
-                } else {
-                    format!("{message} ({kind})")
-                },
-            );
-            o.ms = ms;
-            Ok(o)
+        match result {
+            Ok(v) => {
+                let value = convert::to_json(v)?;
+                let content = match &value {
+                    Json::String(s) => s.clone(),
+                    Json::Null => "(no output)".to_string(),
+                    other => other.to_string(),
+                };
+                Ok(ToolOutcome {
+                    content,
+                    value,
+                    is_error: false,
+                    ms,
+                })
+            }
+            // An abort or a redirect inside a tool ends the request, as it
+            // would in CFML: it is not a tool error for the model.
+            Err(e) if e.ends_request() => Err(e.rethrow()),
+            Err(e) => {
+                let kind = &e.error_type;
+                let mut o = fail(
+                    if kind.is_empty() || kind.eq_ignore_ascii_case("application") {
+                        e.message.clone()
+                    } else {
+                        format!("{} ({kind})", e.message)
+                    },
+                );
+                o.ms = ms;
+                Ok(o)
+            }
         }
     }
 }

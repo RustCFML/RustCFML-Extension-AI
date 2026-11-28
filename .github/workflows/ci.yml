@@ -7,7 +7,7 @@ on:
 
 env:
   # Kept in step with release.yml. See the note there on why this is pinned.
-  RUSTCFML_REF: v0.752.0
+  RUSTCFML_REF: v0.753.0
 
 jobs:
   test:

@@ -27,10 +27,10 @@ if ( said != "echo: hello" ) {
 }
 writeOutput( "chat: ok" & chr(10) );
 
-// 3. Tools are CFML closures the extension calls back (extension tier 3), and
-// a tool that throws goes through rig.Invoker, which is cfml/Invoker.cfc from
-// the archive. Two calls in one turn, one of each: a host below tier 3 fails
-// the first, an archive without its cfml/ directory fails the second.
+// 3. Tools are CFML closures the extension calls back with the model's
+// arguments by name, and a tool that throws is caught as a tool error
+// (extension tier 4). Two calls in one turn, one of each. A host below tier 4
+// does not get this far: it refuses to load the extension, so AI() is missing.
 r = fake.model( "fake-chat" ).agent()
 	.tool( "weather", "Current weather",
 		{ type = "object", properties = { city = { type = "string" } }, required = [ "city" ] },

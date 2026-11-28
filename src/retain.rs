@@ -2,14 +2,11 @@
 //! the closure given to `.tool( name, desc, schema, closure )` and the
 //! component instance given to `.tools( instance )`.
 //!
-//! The one place that decides how. Today that is the ABI's tier-2 rooting
-//! (`ctx.root()` / `Rooted`, "Values that outlive a call" in the engine's
-//! extensions guide): the engine keeps the value alive, and a later call
+//! The one place that decides how: the ABI's tier-2 rooting (`ctx.root()` /
+//! `Rooted`, "Values that outlive a call" and "kept closures" in the engine's
+//! extensions guide). The engine keeps the value alive, and a later call
 //! brings it back as a handle in its own `Ctx` and calls it on its own CFML
-//! thread. The engine's planned retained-values API (`value.retain()`,
-//! `retained.value(&ctx)`, `retained.call(&ctx, args)`; see
-//! docs/abi-proposal.md) is the same contract under a dedicated name; when it
-//! lands, this file switches to it and nothing else changes.
+//! thread, with the calling request's scopes. See docs/engine-abi.md.
 //!
 //! What it does not do: call CFML from the service thread. A kept value is
 //! only ever resolved and called on the CFML thread that is running the

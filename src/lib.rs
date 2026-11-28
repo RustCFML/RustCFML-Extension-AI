@@ -102,12 +102,14 @@ fn is_ai_object<'a>(ctx: &'a Ctx, args: &[Value<'a>]) -> Result<Value<'a>> {
 // `ext build` names the .rcx from this, so a stale one ships a new build under
 // the old version. The test below fails if they drift.
 //
-// Tier 3: tools run CFML (closures, component methods), and `.tool()` keeps
-// a closure beyond the call that passed it.
+// Tier 4 (RustCFML v0.753.0+): tools run CFML (closures, component methods)
+// with the model's arguments by name, and a tool that throws is caught as data
+// so the run goes on. Tier 3 gave the calls, and `.tool()` keeping a closure
+// beyond the call that passed it. An older engine refuses to load this.
 module! {
     name: "rig",
     version: "0.1.0",
-    tier: abi::tier::EXECUTION,
+    tier: abi::tier::EXCEPTIONS,
     bifs: {
         "AI"          => ai,
         "rigVersion"  => rig_version,

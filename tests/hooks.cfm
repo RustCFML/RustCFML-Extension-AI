@@ -87,6 +87,17 @@ check( "needsApproval can be a function of the call's arguments", function() {
 	eq( agent.describe().tools[1].needsApproval, "function", "describe()" );
 } );
 
+check( "a needsApproval check that throws ends the run, naming the tool", function() {
+	var msg = raises( "policy.broken", function() {
+		fake().model( "fake-chat" ).agent().tool( "transfer", "Move money",
+			{ type = "object", properties = { amount = { type = "number" } } },
+			{ handler = function( amount ) { return "sent"; },
+			  needsApproval = function( amount ) { throw( message = "no policy loaded", type = "policy.broken" ); } } )
+			.run( "[[call:transfer:{""amount"":5}]]" );
+	} );
+	truthy( findNoCase( "the needsApproval check for [transfer] failed: no policy loaded", msg ), msg );
+} );
+
 check( "a toolCall hook can approve a gated call, or pause an ordinary one", function() {
 	var agent = fake().model( "fake-chat" ).agent()
 		.tool( "weather", "w", cityTool, { handler = weather, needsApproval = true } )

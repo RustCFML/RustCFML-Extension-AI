@@ -131,12 +131,14 @@ the project. Each file is about 6.5 MB and holds one platform's library. See
 [RustCFML's extension guide](https://github.com/RustCFML/RustCFML/blob/main/docs/extensions.md#installing-one)
 for `--user` versus `--dir` and where extensions are found.
 
-Requires **RustCFML v0.752.0 or newer**: extension tier 3, so that it can call
-CFML closures and component methods.
+Requires **RustCFML v0.753.0 or newer**: extension tier 4, so that it can call
+CFML closures and component methods with the model's arguments by name, and
+turn a tool that throws into a tool error instead of ending the run. An older
+engine refuses to load it and says which tier it needs.
 
 Releases are cut by pushing a `v*` tag that matches the version in
 `Cargo.toml`. [`release.yml`](.github/workflows/release.yml) then builds each
-platform's archive on its own runner against the released v0.752.0 engine,
+platform's archive on its own runner against the released v0.753.0 engine,
 installs it there and runs a smoke test (a chat and a tool-using agent against
 the fake provider, and one HTTPS request) before anything is published.
 
@@ -159,7 +161,7 @@ checkout beside this one:
 
 ```
 some-dir/
-  RustCFML/                   # git clone, v0.752.0 or later
+  RustCFML/                   # git clone, v0.753.0 or later
   RustCFML-Extension-RIG/     # this repo
 ```
 
@@ -169,7 +171,7 @@ Only the sibling's name matters, because the dependency is
 [CI](.github/workflows/ci.yml) does the same on Linux for every push to `main`
 and every pull request: `cargo fmt`, clippy, `cargo test`, a check that
 THIRD-PARTY.txt is current and that aws-lc has not come back, then
-`tests/run.sh` and `tests/examples.sh` with the released v0.752.0 engine. No
+`tests/run.sh` and `tests/examples.sh` with the released v0.753.0 engine. No
 keys are involved; `tests/live.cfm` skips itself there.
 
 ## Examples
@@ -454,10 +456,10 @@ What that means for you:
   be interrupted mid-call, but the run fails with `rig.timeout` as soon as it
   returns past the deadline.
 
-The closure path uses the engine's existing value-rooting API today. An
-engine API built specifically for keeping functions ("retained values") is
-on its way; the extension will move to it without any change to this API.
-See [docs/abi-proposal.md](docs/abi-proposal.md).
+A kept closure is held with the engine's value-rooting API ("Values that
+outlive a call" in RustCFML's extension guide). See
+[docs/engine-abi.md](docs/engine-abi.md) for what the extension needs from the
+engine.
 
 ## Hooks
 
@@ -732,10 +734,10 @@ Every failure is a catchable CFML error with a type:
   once (in `onApplicationStart`) rather than per request.
 - `onDelta` receives answer text only; reasoning and tool-argument fragments
   go to the `reasoningDelta` and `toolCallDelta` hooks.
-- A tool that throws is caught by a small CFML component shipped in the
-  extension (`rig.Invoker`), because the engine currently raises an error
-  from CFML that an extension called even after the extension has handled
-  it. See [docs/abi-proposal.md](docs/abi-proposal.md).
+- A tool that throws becomes a tool error the model reads (`Error: <message>
+  (<type>)`) and the run goes on. A `needsApproval` check, a hook or an
+  `onDelta` that throws ends the run with its own error, and an `abort` or a
+  redirect inside a tool ends the request as it would in CFML.
 - API keys are never written to `info()`, error messages or `messages`.
 
 ## Licence

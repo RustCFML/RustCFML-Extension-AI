@@ -89,6 +89,22 @@ check( "a component tool that throws is a tool error too", function() {
 	truthy( findNoCase( "the component tool broke", r.text ), r.text );
 } );
 
+check( "arguments bind by name, in any order, and an optional one can be left out", function() {
+	var tripTool = { type = "object", properties = { city = { type = "string" }, days = { type = "integer" } }, required = [ "city" ] };
+	var agent = fake().model( "fake-chat" ).agent()
+		.tool( "trip", "Plan a trip", tripTool, function( required string city, numeric days = 3 ) {
+			return arguments.city & " for " & arguments.days;
+		} );
+	eq( agent.run( "[[call:trip:{""city"":""Oslo""}]]" ).text, "Results: Oslo for 3", "the default fills a missing argument" );
+	eq( agent.run( "[[call:trip:{""days"":5,""city"":""Rome""}]]" ).text, "Results: Rome for 5", "keys in another order" );
+} );
+
+check( "a component tool's arguments bind by name too", function() {
+	var r = fake().model( "fake-chat" ).agent().tools( new support.WeatherTools() )
+		.run( "[[call:add:{""b"":40,""a"":2}]]" );
+	eq( r.text, "Results: 42", "text" );
+} );
+
 check( "a call to an undeclared tool is answered with an error, not a crash", function() {
 	var r = fake().model( "fake-chat" ).agent()
 		.tool( "weather", "w", cityTool, function( city ) { return "x"; } )

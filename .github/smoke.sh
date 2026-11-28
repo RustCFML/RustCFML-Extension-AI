@@ -17,16 +17,15 @@ here=$(dirname "$0")
 py=$(command -v python || command -v python3) || { echo "python is needed for the fake provider"; exit 1; }
 
 # The archive is what an operator installs, so what has to travel with the
-# library is checked in the archive, not the repository: the licence, the
-# notices, and cfml/Invoker.cfc (mounted as /rig/, which tools depend on).
-# Exactly one library: a published .rcx carries one platform.
+# library is checked in the archive, not the repository: the licence and the
+# notices. Exactly one library: a published .rcx carries one platform.
 "$py" - "$rcx" <<'PY'
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
 print(sys.argv[1] + ":")
 for n in names:
     print("  " + n)
-want = ["module.json", "cfml/Invoker.cfc", "README.md", "LICENSE", "NOTICE", "THIRD-PARTY.txt"]
+want = ["module.json", "README.md", "LICENSE", "NOTICE", "THIRD-PARTY.txt"]
 missing = [w for w in want if w not in names]
 if missing:
     sys.exit("missing from the .rcx: " + ", ".join(missing))

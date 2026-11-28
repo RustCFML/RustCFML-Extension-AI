@@ -18,8 +18,8 @@ env:
   # `main` would mean a tag of this repo produces different bytes depending on
   # the day. It also documents the floor honestly — this is the oldest engine
   # the produced .rcx is known to load into, and the first with extension
-  # tier 3, which tools need. Bump it deliberately.
-  RUSTCFML_REF: v0.752.0
+  # tier 4, which tools need. Bump it deliberately.
+  RUSTCFML_REF: v0.753.0
 
 jobs:
   # One job per platform, each producing a SINGLE-PLATFORM .rcx.
@@ -209,6 +209,8 @@ jobs:
             silently.
 
             Built against RustCFML `${{ env.RUSTCFML_REF }}`, which is also the
-            minimum engine version (extension tier 3, so that tools can be
-            CFML closures and component methods).
+            minimum engine version (extension tier 4, so that tools can be
+            CFML closures and component methods, called with the model's
+            arguments by name, and a tool that throws becomes a tool error).
+            An older engine refuses to load it and says why.
           files: release/*
