@@ -13,7 +13,7 @@ vector index.
 
 ## Running one
 
-Build and install the extension (see the [main README](../README.md)), then:
+Install the extension (see the [main README](../README.md#install)), then:
 
 ```sh
 export OPENAI_API_KEY=sk-…
