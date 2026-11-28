@@ -4,5 +4,6 @@
 tests/.server
 __pycache__/
 tests/.serve.sock
-# The smoke test's fake-provider port, written by .github/smoke.sh.
+# The smoke test's fake-provider port and log, written by .github/smoke.sh.
 rig-smoke.port
+rig-smoke.log

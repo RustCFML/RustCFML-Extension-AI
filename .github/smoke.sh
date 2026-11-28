@@ -38,15 +38,16 @@ PY
 # The fake provider picks a free loopback port and writes it down. Only the
 # PID started here is ever stopped.
 portfile=rig-smoke.port
-rm -f "$portfile"
-"$py" "$here/../tests/fake_provider.py" "$portfile" >/dev/null 2>&1 &
+serverlog=rig-smoke.log
+rm -f "$portfile" "$serverlog"
+"$py" "$here/../tests/fake_provider.py" "$portfile" >"$serverlog" 2>&1 &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; rm -f "$portfile"' EXIT
-for _ in $(seq 1 200); do
+trap 'kill "$server" 2>/dev/null || true; rm -f "$portfile" "$serverlog" 2>/dev/null || true' EXIT
+for _ in $(seq 1 300); do
   [ -s "$portfile" ] && break
-  sleep 0.05
+  sleep 0.1
 done
-[ -s "$portfile" ] || { echo "the fake provider did not start"; exit 1; }
+[ -s "$portfile" ] || { echo "the fake provider did not start:"; cat "$serverlog"; exit 1; }
 export RIG_TEST_BASE="http://127.0.0.1:$(cat "$portfile")"
 
 out=$("$engine" "$here/smoke.cfm" 2>&1) || { echo "$out"; exit 1; }

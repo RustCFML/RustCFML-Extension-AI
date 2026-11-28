@@ -71,6 +71,7 @@ Every reply reports usage 10 in / 5 out, so summed usage is checkable.
 import base64
 import json
 import re
+import socketserver
 import struct
 import sys
 import time
@@ -700,8 +701,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"jsonrpc": "2.0", "id": rid, "result": result}, {"Mcp-Session-Id": "fake-session"})
 
 
+class Server(ThreadingHTTPServer):
+    # HTTPServer.server_bind asks for the bound address's FQDN, a reverse DNS
+    # lookup that can take long enough on a macOS CI runner that the port file
+    # is not written before the caller gives up. Nothing here uses the name.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     with open(sys.argv[1], "w") as f:
         f.write(str(server.server_address[1]))
